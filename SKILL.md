@@ -42,7 +42,7 @@ node --test <folder>/model.test.mjs && node <folder>/build.mjs
 ```
 
 ### Step 3 — Automated Headless Chrome Content & Visual Gate
-Verify offline loading, zero runtime/WebGL errors, valid telemetry, callout budget/bounds, variants, Light/Dark themes, and capture 4 fresh inspection PNGs:
+Verify offline loading, zero runtime/WebGL errors, valid telemetry, narration quantities against `simModel`, callout budget/bounds, variants, Light/Dark themes, and capture 4 fresh inspection PNGs:
 ```sh
 node <skill>/scripts/check-studio.mjs dist/<slug>.html --shots <folder>/shots
 ```
@@ -92,7 +92,7 @@ node <folder>/build.mjs && node <skill>/scripts/check-studio.mjs dist/<slug>.htm
 2. **Volumetric WebGL Over Rigid Tubes (Engine A):** Whenever visualizing physical invisible forces in Engine A, **use full WebGL procedural GLSL shaders** — `airVolume()` for wide diffused air/wind/cooling mist (optical rim-depth weighted so cutaway internals stay razor-sharp), `jetPlume()` for strong fiery exhaust/rockets/afterburners (Mach shock diamonds + turbulent shear sheath), volumetric `combustorRing()` flames, `mistCone()` for sprays, and feathered `flowRibbon({ colorStops })` only for narrow channeled conduits/throats. Never draw rigid opaque rods for air or flames, and always adapt shader luminance across Light & Dark themes (`uDarkMode`).
 3. **Tactile Instruments Over Bare Flowcharts (Engine C):** Never collapse an Engine C topic into a plain `stageNode`-only box-and-arrow tree when it has sequential stages, queues, token lists, active pools, or message channels. Map pipelines/queues/tokens/registers to `strip`, active worker pools/windows/recency rails to `track`, and directional message/packet channels to `flowPipe` (using `±laneOffset` for opposite directions). Reserve `stageNode` for discrete endpoints, state-machine states, or true tree/graph vertices.
 4. **Light-Faithful Dark Mode:** Warm gallery paper (`#f6f5f0`) in Light mode; obsidian studio mat (`#111317`) in Dark mode with luminous 3D matte-clay solids and crisp matte-ivory 2D ceramic tiles.
-5. **Single Source of Truth (`simModel(params, variant, t?)`):** One pure function drives animation, quiet monospace telemetry, and verified `tryOut` challenges — zero arithmetic drift or `? %` placeholders.
+5. **Single Source of Truth (`simModel(params, variant, t?)`):** One pure function drives animation, quiet monospace telemetry, and verified `tryOut` challenges — zero arithmetic drift or `? %` placeholders. `check-studio` rejects a narration or success line that quotes a quantity the model never produces (`allowNumbers` opts out a physical constant such as `20°C`).
 6. **Hard Label Budget:** `director.mjs` caps callouts at ≤ 2 per step (use ≤ 1 outer-margin callout in Engine C) with 2D AABB repulsion and viewport clamping.
 7. **Cinema-Minimal Chrome:** ≥85% unobstructed frameless canvas, Dim & Illuminate on `focus[]`, Progressive Reveal on `reveal[]`, floating subtitle bar, quiet telemetry strip, bottom pill dock (`Play`, presets, `Tune`, `Reset`), and verified "Now You Try" challenges.
 
