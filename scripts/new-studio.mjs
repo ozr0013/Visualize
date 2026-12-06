@@ -729,6 +729,15 @@ function main() {
     console.log(`    - ${f}`);
   }
   console.log("  Next steps:");
+  console.log(
+    "    This starter has 3 placeholder beats (INDEX, ACTIVE RAIL, Baseline vs high-output regime, Output W).",
+  );
+  console.log(
+    "    Expand it to 5–7 domain teaching beats and replace that copy before check-studio.",
+  );
+  console.log(
+    "    Pass --starter only to smoke-test this unedited scaffold, or an explicit --fast micro-explainer.",
+  );
   console.log(`    1. node --test ${modelTestPath}`);
   console.log(`    2. node ${buildPath}`);
   console.log(`    3. node ${checkScript} ${htmlPath} --shots ${shotsDir}`);

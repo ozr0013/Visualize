@@ -69,6 +69,9 @@ describe("scripts/new-studio.mjs 2-Engine scaffolder", () => {
         `Expected resolved studio-voice.mjs path in Next steps:\n${stdout}`,
       );
       assert.match(stdout, /check-studio\.mjs .* --shots /);
+      assert.match(stdout, /5–7 domain teaching beats/);
+      assert.match(stdout, /before check-studio/);
+      assert.match(stdout, /--starter/);
       assert.match(stdout, /studio-review\.mjs brief /);
       assert.match(stdout, /studio-review\.mjs verify /);
       assert.match(stdout, /studio-voice\.mjs --from-html /);

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Automated Headless Chrome Visual QA & Strict Content Correctness Gate for Studio pages.
 //
-//   node scripts/check-studio.mjs <page.html> [--shots <dir>] [--fast] [--all-steps]
+//   node scripts/check-studio.mjs <page.html> [--shots <dir>] [--fast] [--all-steps] [--starter]
 //
 // Exits 0 with "studio: passed" when every invariant holds, or exits 1 listing every failure.
 
@@ -289,6 +289,90 @@ export function auditStepMeta(stepMeta, context = {}) {
   return failures;
 }
 
+/** Everyday Studio storyboards are 5–7 beats. The gate enforces the floor; longer deep pages stay legal. */
+export const MIN_TEACHING_STEPS = 5;
+
+/**
+ * Untouched copy emitted by `scripts/new-studio.mjs`.
+ * `label` is what the failure line names; `phrase` is the exact source text (whitespace-insensitive).
+ * "Output W" is the starter telemetry format `(s) => \`${s.outputPower} W\``.
+ * "INDEX" is the Engine C switchboard eyebrow (`eyebrow: "INDEX"`).
+ */
+export const STARTER_BOILERPLATE = [
+  { phrase: "Baseline vs high-output regime", label: "Baseline vs high-output regime" },
+  { phrase: "ACTIVE RAIL", label: "ACTIVE RAIL" },
+  { phrase: "outputPower} W", label: "Output W" },
+  { phrase: "Switch between Baseline and High-Output presets below", label: "Switch between Baseline and High-Output presets below" },
+  { phrase: 'eyebrow: "INDEX"', label: "INDEX" },
+  { phrase: "Inside the active core", label: "Inside the active core" },
+  { phrase: "Inside the active rail", label: "Inside the active rail" },
+  { phrase: "outer housing frames the core mechanism", label: "outer housing frames the core mechanism" },
+  { phrase: "switchboard index above the active rail", label: "switchboard index above the active rail" },
+  { phrase: "raise Intensity to at least 85% in Tune", label: "raise Intensity to at least 85% in Tune" },
+  { phrase: "drives peak output power", label: "drives peak output power" },
+];
+
+function teachingHaystack(source) {
+  if (typeof source === "string") return source;
+  if (Array.isArray(source)) return JSON.stringify(source);
+  const parts = [];
+  if (typeof source?.html === "string") parts.push(source.html);
+  if (Array.isArray(source?.steps)) parts.push(JSON.stringify(source.steps));
+  if (source?.telemetry != null) parts.push(JSON.stringify(source.telemetry));
+  return parts.join("\n");
+}
+
+function findStarterCopy(haystack) {
+  if (!haystack) return [];
+  const compact = haystack.replace(/\s+/g, "");
+  const hits = [];
+  for (const item of STARTER_BOILERPLATE) {
+    const squeezed = item.phrase.replace(/\s+/g, "");
+    if (haystack.includes(item.phrase) || compact.includes(squeezed)) hits.push(item.label);
+  }
+  return hits;
+}
+
+/**
+ * Exact failure line when a studio page has fewer than 5 teaching steps.
+ * `--starter` (and `--allow-short`) skips it for an unedited scaffold or a `--fast` micro-explainer.
+ */
+export function teachingStepCountFailure(stepCount, { starter = false } = {}) {
+  if (starter) return null;
+  const n = Number(stepCount);
+  const got = Number.isInteger(n) && n >= 0 ? n : 0;
+  if (got >= MIN_TEACHING_STEPS) return null;
+  return `Expected >= 5 teaching steps (got ${got}); pass --starter only when validating an unedited scaffold.`;
+}
+
+/**
+ * Exact failure line when a page still contains untouched `new-studio.mjs` placeholder copy.
+ */
+export function starterScaffoldFailure(source, { starter = false } = {}) {
+  if (starter) return null;
+  const hits = findStarterCopy(teachingHaystack(source));
+  if (hits.length === 0) return null;
+  const shown = hits.slice(0, 6).map((label) => `"${label}"`).join(", ");
+  const extra = hits.length > 6 ? ` (+${hits.length - 6} more)` : "";
+  return `Untouched starter scaffold copy (${shown}${extra}); replace the new-studio.mjs placeholder beats, or pass --starter only when validating an unedited scaffold.`;
+}
+
+/**
+ * Step-count floor and untouched-scaffold copy, together.
+ * `source` may be `{ steps, html, telemetry }`, a steps array, or a raw HTML string.
+ */
+export function auditTeachingBeats(source, options = {}) {
+  const failures = [];
+  const steps = Array.isArray(source) ? source : source?.steps;
+  if (Array.isArray(steps)) {
+    const countFailure = teachingStepCountFailure(steps.length, options);
+    if (countFailure) failures.push(countFailure);
+  }
+  const copyFailure = starterScaffoldFailure(source, options);
+  if (copyFailure) failures.push(copyFailure);
+  return failures;
+}
+
 /**
  * Extracts and parses the embedded `STUDIO_CONFIG` JSON object from a standalone Studio HTML page.
  * Returns null if not found or invalid JSON.
@@ -334,11 +418,15 @@ export function parseStudioConfigFromHtml(html) {
   return null;
 }
 
+const USAGE =
+  "Usage: node scripts/check-studio.mjs <page.html> [--shots <dir>] [--fast] [--all-steps] [--starter]";
+
 export function parseArgs(argv) {
   let file = null;
   let shotsDir = null;
   let fast = false;
   let allSteps = false;
+  let starter = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--shots") {
@@ -347,16 +435,17 @@ export function parseArgs(argv) {
       fast = true;
     } else if (arg === "--all-steps") {
       allSteps = true;
+    } else if (arg === "--starter" || arg === "--allow-short") {
+      // Smoke-test an unedited 3-step scaffold, or an explicit --fast micro-explainer.
+      starter = true;
     } else if (arg === "-h" || arg === "--help") {
-      console.log(
-        "Usage: node scripts/check-studio.mjs <page.html> [--shots <dir>] [--fast] [--all-steps]",
-      );
+      console.log(USAGE);
       process.exit(0);
     } else if (!arg.startsWith("--") && !file) {
       file = arg;
     }
   }
-  return { file, shotsDir, fast, allSteps };
+  return { file, shotsDir, fast, allSteps, starter };
 }
 
 async function launchStudioChrome() {
@@ -480,7 +569,7 @@ async function restoreInitialState(page, defaultVariant) {
   await settleFrames(page, 4);
 }
 
-async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfig }) {
+async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfig, starter = false }) {
   const failures = [];
   const savedShots = [];
   let stepCount = 0;
@@ -569,9 +658,8 @@ async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfi
       failures.push(`[${vp.label}] Missing Studio contract: ${contract.missing.join(", ")}`);
       return { failures, savedShots, stepCount, variantNames };
     }
-    if (contract.stepsLen < 2) {
-      failures.push(`[${vp.label}] Expected steps.length >= 2, got ${contract.stepsLen}`);
-    }
+    const countFailure = teachingStepCountFailure(contract.stepsLen, { starter });
+    if (countFailure) failures.push(`[${vp.label}] ${countFailure}`);
     stepCount = contract.stepsLen;
     variantNames = contract.variants;
     const defaultVariant = variantNames[0] ?? null;
@@ -1000,11 +1088,9 @@ async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfi
 }
 
 async function main() {
-  const { file, shotsDir, fast, allSteps } = parseArgs(process.argv.slice(2));
+  const { file, shotsDir, fast, allSteps, starter } = parseArgs(process.argv.slice(2));
   if (!file) {
-    console.error(
-      "Usage: node scripts/check-studio.mjs <page.html> [--shots <dir>] [--fast] [--all-steps]",
-    );
+    console.error(USAGE);
     process.exit(1);
   }
 
@@ -1027,6 +1113,11 @@ async function main() {
 
   const browser = await launchStudioChrome();
   const allFailures = [];
+  const copyFailure = starterScaffoldFailure(
+    { html, steps: parsedConfig?.steps, telemetry: parsedConfig?.telemetry },
+    { starter },
+  );
+  if (copyFailure) allFailures.push(copyFailure);
   let savedShots = [];
   let stepsSummary = 0;
   let variantsSummary = 0;
@@ -1038,6 +1129,7 @@ async function main() {
         shotsDir: i === 0 && shotsDir ? resolve(shotsDir) : null,
         allSteps: i === 0 && allSteps,
         parsedConfig,
+        starter,
       });
       allFailures.push(...res.failures);
       if (i === 0) {

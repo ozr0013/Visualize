@@ -31,7 +31,7 @@ Before writing code, lock a crisp 10-line plan:
 - **Variants (1–2)**: e.g. `Airliner (8:1)` vs `Fighter (1:1)`, or `Balanced (Cap 4)` vs `Tight Memory (Cap 3)`.
 - **Controls (2–3)**: Continuous sliders that visibly morph 3D CAD geometry/flows or 2D tactile instrument state.
 - **Telemetry (3–4)**: Quiet monospace KPIs computed directly by `simModel`.
-- **Storyboard (5–7 steps)**: Overview → Component breakdown (`focus` + progressive `reveal`) → Invisible forces / causal loop → Final comparison with 1–2 verified `tryOut` micro-challenges.
+- **Storyboard (5–7 steps)**: Overview → Component breakdown (`focus` + progressive `reveal`) → Invisible forces / causal loop → Final comparison with 1–2 verified `tryOut` micro-challenges. The scaffold from `new-studio.mjs` is only a 3-step placeholder (`INDEX`, `ACTIVE RAIL`, `Baseline vs high-output regime`, `Output W`) so it is fast to open and edit. Replace it with 5–7 domain beats before `check-studio.mjs`. The gate fails fewer than 5 steps and any leftover starter copy. Pass `--starter` only to smoke-test that unedited scaffold, or an explicit `--fast` micro-explainer. Longer `--deep` pages stay legal; the gate enforces the floor, not a cap.
 
 ---
 
@@ -72,6 +72,8 @@ node <dir>/build.mjs && node scripts/check-studio.mjs dist/<slug>.html --shots <
 - `#studio-canvas` renders real non-blank visual content (`>400×300`).
 - `window.__studio` + `window.__studio.diagnostics()` sweeps every step, variant, and Light/Dark theme cleanly.
 - Every telemetry KPI, subtitle, and challenge renders concrete values (no `NaN`, `undefined`, or `Infinity`).
+- At least **5 teaching steps**. Fewer fails with `Expected >= 5 teaching steps (got N); pass --starter only when validating an unedited scaffold.`
+- No untouched `new-studio.mjs` boilerplate (`Baseline vs high-output regime`, `ACTIVE RAIL`, `INDEX`, `Output W`). Leftover copy fails with `Untouched starter scaffold copy (...)`.
 - Every step obeys the **hard ≤ 2 callouts budget** with zero bounding-box overlap and full viewport containment.
 - Captures 4 deterministic inspection PNGs into `<dir>/shots/`:
   - `step0-light.png`
@@ -191,4 +193,6 @@ Confirm before delivering:
 | Part stays bright when unfocused (or vanishes) | Custom material bypassed `createClayMaterial` or part missing from `step.reveal` | Build meshes via Engine A primitives / `createClayMaterial`, and include the ID in `step.reveal` (or use `reveal: null`). |
 | Telemetry shows blank / `NaN` / `? %` | `simModel` returned missing key or `formatSrc` threw | Verify `simModel` return keys in `model.test.mjs` and test `formatSrc` against every variant's defaults. |
 | `tryOut` never verifies | Target threshold unreachable by `controls` min/max or `variants` | Check `controls` bounds + `variants[].defaults` against `tryOut.checkSrc` and adjust thresholds. |
+| `Expected >= 5 teaching steps` | Storyboard is still the 3-step starter, or a short outline | Write 5–7 domain beats. Pass `--starter` only while smoke-testing the unedited scaffold or an explicit `--fast` micro-explainer. |
+| `Untouched starter scaffold copy` | Titles, narration, scene eyebrows, or the Output W telemetry still match `new-studio.mjs` | Replace INDEX, ACTIVE RAIL, Baseline vs high-output regime, and Output W with the subject's own beats. |
 | `studio-review.mjs verify` rejects `review.json` | `htmlSha256`/`modelSha256`/`shotSha256s` stale after edits, `"reviewer"` != `"independent"`, `conceptual` key misspelled, or open `blockers[]` | Rebuild, re-shoot, re-run the fresh verifier on the new HTML/shots, and update `review.json` with fresh hashes and `blockers: []`. |
