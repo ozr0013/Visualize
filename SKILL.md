@@ -36,6 +36,7 @@ Open and inspect the closest golden reference **before** authoring `scene.mjs` s
 Keep math, geometry, and storyboard tightly coupled in one builder:
 - Write pure `simModel(params, variant, t?)` (optional `t` in seconds for cyclic machines) + unit tests (`node --test <folder>/model.test.mjs`).
 - Write compact `scene.mjs` (60–140 lines) using only the locked primitives in `references/studio-engines.md`.
+- Engine A `registerPart` anchors are **local** by default and follow moving parts (`anchor: [0, headH / 2, 0]`). Pass `anchorSpace: "world"` only when `anchor` is already a studio-root coordinate. Reusing `mesh.position` as a local anchor shifts the callout twice (`references/studio-engines.md`).
 - Write `build.mjs` with **5–7 steps** via `studioPage(...)` (`references/studio-director.md`). **Never override variant-controlled keys inside `step.sim`** — let the active variant own its distinguishing parameters across steps!
 ```sh
 node --test <folder>/model.test.mjs && node <folder>/build.mjs
@@ -75,7 +76,7 @@ node <folder>/build.mjs && node <skill>/scripts/check-studio.mjs dist/<slug>.htm
 
 ## Studio Manuals (Read Before Your First Build)
 
-- **`references/studio-engines.md`** — Strict 2-Engine routing table (`A` vs `C`), Color Lock, 3D CAD + Volumetric WebGL craft rules, and type-exact cheat-sheets for `engine-a.ts` (all 17 primitives including `airVolume` and `jetPlume`) and `engine-c.ts` (all 5 kinetic primitives + `removeMissing`).
+- **`references/studio-engines.md`** — Strict 2-Engine routing table (`A` vs `C`), Color Lock, 3D CAD + Volumetric WebGL craft rules, and type-exact cheat-sheets for `engine-a.ts` (all 17 primitives including `airVolume` and `jetPlume`, plus `registerPart` `anchorSpace: "local" | "world"`) and `engine-c.ts` (all 5 kinetic primitives + `removeMissing`).
 - **`references/studio-director.md`** — `studioPage()` contract (`hint`, outer-margin callout `place`), storyboard schema, `simModel(params, variant, t?)`, variant-key rule, Dim & Illuminate, Progressive Reveal, `tryOut` challenges, and `window.__studio` + `diagnostics()`.
 - **`references/studio-qa.md`** — End-to-end QA pipeline, `studio-review.mjs` v3.1 schema (`conceptual` / `visual` with `blockers[]` & `nits[]`, `round`, `max_rounds = 2`, SHA-256 locks), cross-harness verifier dispatch, and failure-recovery triage.
 

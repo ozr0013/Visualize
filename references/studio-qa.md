@@ -46,7 +46,7 @@ Before writing code, lock a crisp 10-line plan:
 2. **Compact Engine Scene (`<dir>/scene.mjs`, target 60–140 lines)**
    - Assemble strictly from **Engine A** (`src/studio/engine-a.ts`) or **Engine C** (`src/studio/engine-c.ts`) primitives ([studio-engines.md](studio-engines.md)).
    - Respect the **Color Lock** (4 monochrome tones for structure; saturated accents ONLY for `focus[]` and invisible flows/liquid/gas/mist/packets).
-   - Register every named part with a well-placed surface/centerline anchor (`stage.registerPart(id, obj, { anchor, accent })`), mechanically connect every 3D sub-assembly, and call `stage.removeMissing(activeIds)` in dynamic Engine C scenes.
+   - Register every named part with a well-placed surface/centerline anchor (`stage.registerPart(id, obj, { anchor, anchorSpace?, accent })`). `anchor` is **local** to the part unless `anchorSpace: "world"`. Do not pass a world coordinate on a mesh that already has `position` set, or `object.matrixWorld` applies it twice and the callout leaves the part. Mechanically connect every 3D sub-assembly, and call `stage.removeMissing(activeIds)` in dynamic Engine C scenes.
    - Drive every visual motion/morph directly from `sim` inside `update(dt, sim, params, step)`.
    - Export `globalThis.STUDIO_SCENE = { mount }`.
 3. **Storyboard & Builder (`<dir>/build.mjs`)**
