@@ -103,7 +103,7 @@ Visualize routes every prompt automatically (`src/studio/router.mjs`) to one of 
 
 | Engine | Visual Idiom | Used For | Key Primitives |
 |---|---|---|---|
-| **Engine A — 3D Physical CAD Studio** (`src/studio/engine-a.ts`) | Three.js Orthographic Matte-Clay + `EdgesGeometry` + `RoomEnvironment` + procedural GLSL volumetric shaders + damped `OrbitControls` | **Every physical object, machine, fluid/thermal/optical device, hardware, or organ** | `cutawayCylinder`, `bladeRing`, `combustorRing`, `shaft`, `pipe`, `spring`, `gear`, `glassVessel`, `liquidVolume`, `gasVolume`, `pistonPlunger`, `mistCone`, `airVolume`, `jetPlume`, `flowRibbon`, `boxPlate`, `baseMount` |
+| **Engine A — 3D Physical CAD Studio** (`src/studio/engine-a.ts`) | Three.js Orthographic Matte-Clay + `EdgesGeometry` + `RoomEnvironment` + procedural GLSL volumetric shaders + damped `OrbitControls` | **Every physical object, machine, fluid/thermal/optical device, hardware, or organ** | `cutawayCylinder`, `bladeRing`, `combustorRing`, `shaft`, `pipe`, `spring`, `gear`, `glassVessel`, `liquidVolume`, `gasVolume`, `pistonPlunger`, `mistCone`, `airVolume`, `jetPlume`, `flowRibbon`, `boxPlate`, `baseMount`, `crankThrow`, `connectingRod`, `poppetValve`, `sparkPlug` |
 | **Engine C — 2D Tactile Conceptual Studio** (`src/studio/engine-c.ts`) | Braun/Rams tactile instruments on warm drafting paper (`#f6f5f0`) / obsidian dark (`#111317`) | **Algorithms, data structures, protocols, distributed systems, ML/transformers, math, finance, circuits** | `strip` (switchboard stages/keys), `track` (milled rail with lift-arc spring reorder & eviction), `flowPipe` (packet lanes), `arcLink` (single-active-thread Bézier), `stageNode` |
 
 ### Built-in Guardrails
@@ -205,7 +205,7 @@ visualize/
 │   ├── studio-review.mjs        Dual fresh-context verifier brief generator & SHA-256 verification gate
 │   └── studio-voice.mjs         Offline Kokoro TTS narration with technical-token normalization
 ├── references/
-│   ├── studio-engines.md        Type-exact Engine A (17 primitives) & Engine C (5 primitives) cheat-sheets
+│   ├── studio-engines.md        Type-exact Engine A (21 primitives) & Engine C (5 primitives) cheat-sheets
 │   ├── studio-director.md       Storyboard schema, simModel contract, challenges & diagnostics
 │   └── studio-qa.md             QA pipeline, verifier schema & recovery triage
 └── examples/

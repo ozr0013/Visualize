@@ -2,6 +2,10 @@
 
 One version covers the kit and the skill (`package.json` `version` and `SKILL.md` `metadata.version` move together). Each entry names the failure that caused it, so the reason for a rule is never lost.
 
+## [Unreleased]
+
+- **Reciprocating engines still dropped into raw Three.js for the crank, rod, valve, and plug (`src/studio/engine-a.ts`).** A four-stroke cylinder could take its barrel, piston, and gas volume from the kit, then had to hand-build the crank throw, connecting rod, poppet valve, and spark plug, so the wrist pin could sit off the crankpin. `crankThrow`, `connectingRod` with `solveCrankSlider`, `poppetValve` (`setLift`), and `sparkPlug` (`sparkFlash`) are kit parts now: watertight clay meshes, architectural edges, and one solver that keeps the wrist pin on the crankpin.
+
 ## [3.2.0] (2026-12-02) — Real-World Reference Grounding & Adversarial Fresh-Context Verifiers
 
 Building a complex aerospace cutaway (`raptor-engine`) exposed a **Geometry–Physics Crack** in v3.1: without a mandatory reference-grounding step, the builder defaulted to a tidy symmetric textbook schematic instead of the real asymmetric hardware layout; Verifier 1 audited `model.mjs` and text without seeing the PNG screenshots, while Verifier 2 audited only design hygiene (silhouettes, overlaps, contrast) without checking real-world engineering anatomy. 3.2.0 closes that gap permanently across the skill, review harness, and QA manuals.
