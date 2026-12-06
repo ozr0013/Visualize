@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch, settle } from "./lib/browser.mjs";
+import { auditTeachingBeats } from "./check-studio.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CHECKS = readFileSync(join(ROOT, "scripts/lib/checks.js"), "utf8");
@@ -283,6 +284,32 @@ const PLANTS = {
   },
 };
 
+// Planted studio scaffold. verifyPage never sees Studio HTML, so --controls runs this
+// through check-studio's teaching-beat gate directly. A 6-step domain page must stay clean.
+const STARTER_SCAFFOLD_PLANT = {
+  steps: [
+    {
+      title: "How the starter works as one system",
+      narration: "Start with the switchboard index above the active rail.",
+    },
+    { title: "Inside the active rail", narration: "Focus on the active rail." },
+    {
+      title: "Baseline vs high-output regime",
+      narration: "Switch between Baseline and High-Output presets below, then open Tune.",
+    },
+  ],
+  telemetry: [{ id: "outputPower", label: "Output", formatSrc: "(s) => `${s.outputPower} W`" }],
+  html: 'eyebrow: "INDEX"\neyebrow: "ACTIVE RAIL"',
+};
+const TAUGHT_STUDIO_PAGE = {
+  steps: [0, 1, 2, 3, 4, 5].map((i) => ({
+    title: `How the bypass duct behaves at beat ${i}`,
+    narration: `Cool air does the work at beat ${i}, which the model computes.`,
+  })),
+  telemetry: [{ id: "bypass", label: "Bypass", formatSrc: "(s) => `${s.bypassRatio} : 1`" }],
+  html: "HASH MAP\nRECENCY RAIL",
+};
+
 const CONTROLS = [
   { variant:"face-label", plant:"flat-screen-text", expect:"typography" },
   { plant:"label-font", expect:"typography" },
@@ -333,6 +360,8 @@ const CONTROLS = [
   { plant: "reduced-motion", expect: "reduced motion" },
   { plant: "layout", expect: "layout" },
   { plant: "contrast-dark", expect: "contrast dark" },
+  // Untouched new-studio.mjs scaffold: 3 steps plus INDEX / ACTIVE RAIL / Output W copy.
+  { plant: "starter-scaffold", expect: "teaching beats", studio: true },
 ];
 
 // ---- Helpers ------------------------------------------------------------------
@@ -1010,6 +1039,29 @@ try {
     buildTo(fixture, out);
     const results = [];
     for (const c of CONTROLS) {
+      if (c.studio) {
+        const planted = auditTeachingBeats(STARTER_SCAFFOLD_PLANT);
+        const allowed = auditTeachingBeats(STARTER_SCAFFOLD_PLANT, { starter: true });
+        const taught = auditTeachingBeats(TAUGHT_STUDIO_PAGE);
+        const countHit = planted.some((f) =>
+          f.startsWith("Expected >= 5 teaching steps (got 3);"),
+        );
+        const copy = planted.find((f) => f.startsWith("Untouched starter scaffold copy"));
+        const copyHit = Boolean(
+          copy &&
+            copy.includes('"Baseline vs high-output regime"') &&
+            copy.includes('"ACTIVE RAIL"') &&
+            copy.includes('"Output W"'),
+        );
+        const caught = countHit && copyHit && allowed.length === 0 && taught.length === 0;
+        results.push({
+          control: c.plant,
+          expect: c.expect,
+          caught,
+          failing: caught ? [c.expect] : [...planted, ...allowed, ...taught],
+        });
+        continue;
+      }
       const name = c.variant ?? "clean";
       const scene = variants[name];
       if (!scene) throw new Error(`fixture variant ${name} missing`);

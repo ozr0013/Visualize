@@ -1,7 +1,12 @@
-import { describe, it } from "node:test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   auditStepMeta,
+  auditTeachingBeats,
   checkCalloutChromeOverlap,
   checkVariantOverrideConflict,
   computeVariantKeys,
@@ -9,6 +14,7 @@ import {
   parseArgs,
   parseStudioConfigFromHtml,
 } from "./check-studio.mjs";
+import { scaffoldStudio } from "./new-studio.mjs";
 
 describe("check-studio — Telemetry Hygiene (isBadTelemetryValue)", () => {
   it("catches blank, whitespace-only, question-mark placeholders, and NaN/undefined/Infinity", () => {
@@ -262,6 +268,102 @@ const STUDIO_CONFIG = {"title":"Demo; Test","steps":[{"step":0,"narration":"A; B
       shotsDir: "/tmp/shots",
       fast: true,
       allSteps: true,
+      starter: false,
     });
   });
+
+  it("treats --starter and --allow-short as the short-scaffold override", () => {
+    assert.equal(parseArgs(["page.html", "--starter"]).starter, true);
+    assert.equal(parseArgs(["page.html", "--allow-short"]).starter, true);
+    assert.equal(parseArgs(["page.html"]).starter, false);
+  });
+});
+
+describe("check-studio — Teaching beats (5 minimum) and untouched starter copy", () => {
+  const domainSteps = (n) =>
+    Array.from({ length: n }, (_, i) => ({
+      title: `How the bypass duct behaves at beat ${i}`,
+      narration: `Cool air does the work at beat ${i}, which the model computes.`,
+    }));
+
+  it("fails when a page has fewer than 5 teaching steps", () => {
+    const fails = auditTeachingBeats({ steps: domainSteps(4) });
+    assert.deepEqual(fails, [
+      "Expected >= 5 teaching steps (got 4); pass --starter only when validating an unedited scaffold.",
+    ]);
+  });
+
+  it("passes 5 domain beats and does not cap longer deep pages", () => {
+    assert.deepEqual(auditTeachingBeats({ steps: domainSteps(5) }), []);
+    assert.deepEqual(auditTeachingBeats({ steps: domainSteps(8) }), []);
+  });
+
+  it("rejects untouched starter boilerplate even when the step count is already in range", () => {
+    const steps = domainSteps(6);
+    steps[5] = {
+      title: "Baseline vs high-output regime",
+      narration: "Switch between Baseline and High-Output presets below, then open Tune to push intensity into the peak operating zone.",
+    };
+    const fails = auditTeachingBeats({
+      steps,
+      telemetry: [{ id: "outputPower", label: "Output", formatSrc: "(s) => `${s.outputPower} W`" }],
+      html: 'eyebrow: "INDEX"\neyebrow: "ACTIVE RAIL"',
+    });
+    assert.equal(fails.length, 1);
+    assert.match(fails[0], /^Untouched starter scaffold copy \(/);
+    assert.match(fails[0], /"Baseline vs high-output regime"/);
+    assert.match(fails[0], /"ACTIVE RAIL"/);
+    assert.match(fails[0], /"Output W"/);
+    assert.match(fails[0], /pass --starter only when validating an unedited scaffold/);
+  });
+
+  it("lets --starter through on a short page and on leftover scaffold copy", () => {
+    const short = auditTeachingBeats({ steps: domainSteps(3) }, { starter: true });
+    const copy = auditTeachingBeats(
+      {
+        steps: domainSteps(6).map((step, i) =>
+          i === 0 ? { ...step, title: "Baseline vs high-output regime" } : step,
+        ),
+      },
+      { starter: true },
+    );
+    assert.deepEqual(short, []);
+    assert.deepEqual(copy, []);
+  });
+});
+
+describe("check-studio — untouched new-studio.mjs scaffolds", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "viz-teaching-beats-"));
+  after(() => {
+    rmSync(tmp, { recursive: true, force: true });
+  });
+
+  for (const tc of [
+    { engine: "A", slug: "beat-gate-a", topic: "Perfume Venturi atomizer" },
+    { engine: "C", slug: "beat-gate-c", topic: "Raft consensus protocol" },
+  ]) {
+    it(`fails an unedited Engine ${tc.engine} scaffold on step count and boilerplate, and passes with --starter`, () => {
+      const dir = join(tmp, tc.slug);
+      const built = scaffoldStudio({ slug: tc.slug, topic: tc.topic, engine: tc.engine, dir });
+      execFileSync(process.execPath, [join(dir, "build.mjs")], { stdio: "pipe", cwd: dir });
+      const html = readFileSync(built.defaultOutPath, "utf8");
+      const cfg = parseStudioConfigFromHtml(html);
+      assert.equal(cfg.steps.length, 3);
+
+      const fails = auditTeachingBeats({ steps: cfg.steps, html, telemetry: cfg.telemetry });
+      assert.ok(
+        fails.some((f) => f === "Expected >= 5 teaching steps (got 3); pass --starter only when validating an unedited scaffold."),
+        `missing step-count failure:\n${fails.join("\n")}`,
+      );
+      const copy = fails.find((f) => f.startsWith("Untouched starter scaffold copy"));
+      assert.ok(copy, `missing boilerplate failure:\n${fails.join("\n")}`);
+      assert.match(copy, /"Baseline vs high-output regime"/);
+      assert.match(copy, /"Output W"/);
+      if (tc.engine === "C") {
+        assert.match(copy, /"ACTIVE RAIL"/);
+        assert.match(copy, /"INDEX"/);
+      }
+      assert.deepEqual(auditTeachingBeats({ steps: cfg.steps, html, telemetry: cfg.telemetry }, { starter: true }), []);
+    });
+  }
 });

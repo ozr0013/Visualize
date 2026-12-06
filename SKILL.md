@@ -36,7 +36,7 @@ Open and inspect the closest golden reference **before** authoring `scene.mjs` s
 Keep math, geometry, and storyboard tightly coupled in one builder:
 - Write pure `simModel(params, variant, t?)` (optional `t` in seconds for cyclic machines) + unit tests (`node --test <folder>/model.test.mjs`).
 - Write compact `scene.mjs` (60–140 lines) using only the locked primitives in `references/studio-engines.md`.
-- Write `build.mjs` with **5–7 steps** via `studioPage(...)` (`references/studio-director.md`). **Never override variant-controlled keys inside `step.sim`** — let the active variant own its distinguishing parameters across steps!
+- Write `build.mjs` with **5–7 steps** via `studioPage(...)` (`references/studio-director.md`). The `new-studio.mjs` starter is only 3 placeholder beats (`INDEX`, `ACTIVE RAIL`, `Baseline vs high-output regime`, `Output W`). Expand it to 5–7 domain beats and replace that copy before Step 3. `check-studio.mjs` rejects fewer than 5 steps and any leftover starter copy unless you pass `--starter` to smoke-test the unedited scaffold (or an explicit `--fast` micro-explainer). **Never override variant-controlled keys inside `step.sim`** — let the active variant own its distinguishing parameters across steps!
 ```sh
 node --test <folder>/model.test.mjs && node <folder>/build.mjs
 ```

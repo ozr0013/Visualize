@@ -29,7 +29,16 @@ It also writes desktop and phone screenshots in both themes, a sheet of every st
 
 ## Proving the checks work
 
-`pnpm verify:controls` plants 34 faults, such as reversed paint order, a wrong panel value, a hidden mark, a label lying on a part, a stage that shrinks per step, and unfit labels shown. It requires each fault to be caught while two clean fixtures pass. Run it after changing the kit or the checks.
+`pnpm verify:controls` plants 34 faults, such as reversed paint order, a wrong panel value, a hidden mark, a label lying on a part, a stage that shrinks per step, and unfit labels shown. It requires each fault to be caught while two clean fixtures pass. Run it after changing the kit or the checks. It also plants `starter-scaffold`, an untouched 3-step studio page, which must fail the teaching-beats check below.
+
+### Studio teaching beats (`check-studio.mjs`)
+
+Studio pages are gated by `scripts/check-studio.mjs`, not by the scene.ts checks above. `pnpm verify:controls` still plants the fault (`starter-scaffold` in `scripts/verify.mjs`) and must catch it. A 6-step page with none of the starter copy must pass. `--starter` (alias `--allow-short`) is only for smoke-testing the unedited `new-studio.mjs` scaffold or an explicit `--fast` micro-explainer.
+
+| Check | Failure line | Usual fix |
+|---|---|---|
+| teaching beats | `Expected >= 5 teaching steps (got N); pass --starter only when validating an unedited scaffold.` | Expand the storyboard to 5–7 domain beats. The gate enforces this floor; a longer `--deep` page stays legal. |
+| teaching beats | `Untouched starter scaffold copy ("…"); replace the new-studio.mjs placeholder beats, or pass --starter only when validating an unedited scaffold.` | Rewrite leftover starter copy: `INDEX`, `ACTIVE RAIL`, `Baseline vs high-output regime`, and the `Output W` telemetry placeholder. |
 
 `scripts/export-svg.mjs --plant drop-text` must fail the export comparison. `pnpm check:embed` must pass after player or style changes.
 
