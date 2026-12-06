@@ -3738,8 +3738,19 @@ export interface StudioStageOptions {
   pixelRatioCap?: number;
 }
 
+/** Coordinate space of a `registerPart` anchor. Default `"local"` keeps existing scenes. */
+export type AnchorSpace = "local" | "world";
+
 export interface RegisterPartOptions {
   anchor?: [number, number, number];
+  /**
+   * `"local"` (default): offset in the part's own space, transformed by
+   * `object.matrixWorld`, so the callout follows a moving part.
+   * `"world"`: a point in the studio root, transformed only by `root.matrixWorld`.
+   * Use it when `anchor` is already a global coordinate on a mesh placed with
+   * `position.set` — a local anchor would apply that translation a second time.
+   */
+  anchorSpace?: AnchorSpace;
   accent?: AccentKey;
 }
 
@@ -3749,13 +3760,29 @@ export interface ProjectedAnchor {
   visible: boolean;
 }
 
+export interface AnchorProjectionOptions {
+  anchorSpace?: AnchorSpace;
+  /** Studio root. World-space anchors are transformed by this object's `matrixWorld`. */
+  root?: THREE.Object3D;
+}
+
 const _anchorProjVec = new THREE.Vector3();
 const _anchorTmpBox = new THREE.Box3();
 
+function normalizeAnchorSpace(id: string, space: unknown): AnchorSpace {
+  if (space === undefined || space === "local") return "local";
+  if (space === "world") return "world";
+  console.error(
+    `[engine-a] registerPart("${id}"): unknown anchorSpace "${String(space)}"; expected "local" or "world". Using "local".`,
+  );
+  return "local";
+}
+
 /**
- * Project a registered part's local anchor (or bounding-box center) into screen
- * pixel coordinates using the part object's own world matrix so callouts track
- * moving/animated parts automatically.
+ * Project a registered part's anchor (or bounding-box center) into screen pixels.
+ * Local anchors (the default) go through `object.matrixWorld` so callouts track
+ * moving parts. World anchors go through `root.matrixWorld` only and stay pinned
+ * when that part's own transform changes.
  */
 export function projectObjectAnchor(
   object: THREE.Object3D,
@@ -3764,11 +3791,23 @@ export function projectObjectAnchor(
   width: number,
   height: number,
   isRevealed = true,
+  projection: AnchorProjectionOptions = {},
 ): ProjectedAnchor {
   object.updateWorldMatrix(true, false);
   camera.updateMatrixWorld(true);
 
-  if (anchor) {
+  const anchorSpace = projection.anchorSpace === "world" ? "world" : "local";
+
+  if (anchor && anchorSpace === "world") {
+    const root = projection.root;
+    if (root) {
+      root.updateWorldMatrix(true, false);
+      _anchorProjVec.copy(anchor).applyMatrix4(root.matrixWorld);
+    } else {
+      // No studio root was passed: the tuple is already the world point.
+      _anchorProjVec.copy(anchor);
+    }
+  } else if (anchor) {
     _anchorProjVec.copy(anchor).applyMatrix4(object.matrixWorld);
   } else {
     _anchorTmpBox.setFromObject(object);
@@ -3857,6 +3896,7 @@ interface RegisteredPart {
   id: string;
   object: THREE.Object3D;
   anchor?: THREE.Vector3;
+  anchorSpace: AnchorSpace;
   accent: AccentKey;
   baseScale: THREE.Vector3;
   materials: MaterialEntry[];
@@ -4200,12 +4240,14 @@ export function createStudioStage(
     });
 
     const accent: AccentKey = partOpts.accent ?? "orange";
+    const anchorSpace = normalizeAnchorSpace(id, partOpts.anchorSpace);
     const entry: RegisteredPart = {
       id,
       object: obj,
       anchor: partOpts.anchor
         ? new THREE.Vector3(...partOpts.anchor)
         : undefined,
+      anchorSpace,
       accent,
       baseScale: obj.scale.clone(),
       materials: materialEntries,
@@ -4299,6 +4341,7 @@ export function createStudioStage(
       width,
       height,
       part.revealAlpha > 0.05,
+      { anchorSpace: part.anchorSpace, root },
     );
   };
 

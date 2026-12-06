@@ -710,3 +710,116 @@ describe("Engine A — Fluid, Glass & Aerosol Primitives", () => {
     }
   });
 });
+
+describe("Engine A — registerPart anchorSpace", () => {
+  // Same ortho setup as projectObjectAnchor: frustum ±5, 1000×1000, camera on +Z.
+  // screen = ((ndc * 0.5) + 0.5) * 1000 with ndc = world / 5, Y flipped.
+  function camera(): THREE.OrthographicCamera {
+    const cam = new THREE.OrthographicCamera(-5, 5, 5, -5, -50, 50);
+    cam.position.set(0, 0, 10);
+    cam.lookAt(0, 0, 0);
+    cam.updateProjectionMatrix();
+    return cam;
+  }
+
+  function assertPixel(
+    got: { x: number; y: number },
+    worldX: number,
+    worldY: number,
+    label: string,
+  ): void {
+    const ndcX = worldX / 5;
+    const ndcY = worldY / 5;
+    const x = (ndcX * 0.5 + 0.5) * 1000;
+    const y = (-ndcY * 0.5 + 0.5) * 1000;
+    assert.ok(Math.abs(got.x - x) < 1e-3, `${label}: x expected ${x} (world ${worldX}), got ${got.x}`);
+    assert.ok(Math.abs(got.y - y) < 1e-3, `${label}: y expected ${y} (world ${worldY}), got ${got.y}`);
+  }
+
+  it('anchorSpace "local" tracks a translated part.object.position', () => {
+    const root = new THREE.Group();
+    const part = { object: new THREE.Group() };
+    root.add(part.object);
+    const cam = camera();
+    const anchor = new THREE.Vector3(0, 0.5, 0);
+
+    const atRest = projectObjectAnchor(part.object, anchor, cam, 1000, 1000, true, {
+      anchorSpace: "local",
+      root,
+    });
+    assert.equal(atRest.visible, true);
+    assertPixel(atRest, 0, 0.5, "local anchor at the origin");
+
+    part.object.position.set(0, 2, 0);
+    const moved = projectObjectAnchor(part.object, anchor, cam, 1000, 1000, true, {
+      anchorSpace: "local",
+      root,
+    });
+    assert.equal(moved.visible, true);
+    assertPixel(moved, 0, 2.5, "local anchor follows part.object.position.y = 2");
+
+    // Omitting anchorSpace stays on the local path (backward compatible).
+    const implicit = projectObjectAnchor(part.object, anchor, cam, 1000, 1000);
+    assertPixel(implicit, 0, 2.5, "default anchorSpace");
+
+    root.position.set(0, 1, 0);
+    const withRoot = projectObjectAnchor(part.object, anchor, cam, 1000, 1000, true, {
+      anchorSpace: "local",
+      root,
+    });
+    assertPixel(withRoot, 0, 3.5, "local anchor includes the studio root");
+  });
+
+  it('anchorSpace "world" stays pinned to the exact world coordinate', () => {
+    const root = new THREE.Group();
+    const part = { object: new THREE.Group() };
+    root.add(part.object);
+    const cam = camera();
+
+    // Static container at the origin: local and world describe the same point.
+    part.object.position.set(0, 0, 0);
+    const staticAnchor = new THREE.Vector3(0, 1.2, 0);
+    const asLocal = projectObjectAnchor(part.object, staticAnchor, cam, 1000, 1000, true, {
+      anchorSpace: "local",
+      root,
+    });
+    const asWorld = projectObjectAnchor(part.object, staticAnchor, cam, 1000, 1000, true, {
+      anchorSpace: "world",
+      root,
+    });
+    assertPixel(asLocal, 0, 1.2, "static group, local");
+    assertPixel(asWorld, 0, 1.2, "static group, world");
+
+    // Mesh already placed in world space. Passing those coordinates as a local
+    // anchor applies the translation twice; world space must not.
+    part.object.position.set(1.5, 2, 0);
+    const worldAnchor = new THREE.Vector3(1.5, 2, 0);
+    const pinned = projectObjectAnchor(part.object, worldAnchor, cam, 1000, 1000, true, {
+      anchorSpace: "world",
+      root,
+    });
+    const doubled = projectObjectAnchor(part.object, worldAnchor, cam, 1000, 1000, true, {
+      anchorSpace: "local",
+      root,
+    });
+    assert.equal(pinned.visible, true);
+    assertPixel(pinned, 1.5, 2, "world anchor is the given coordinate");
+    assertPixel(doubled, 3, 4, "local anchor double-applies object.position");
+
+    part.object.position.set(4, -1, 0.2);
+    part.object.rotation.z = Math.PI / 2;
+    const still = projectObjectAnchor(part.object, worldAnchor, cam, 1000, 1000, true, {
+      anchorSpace: "world",
+      root,
+    });
+    assert.equal(still.visible, true);
+    assertPixel(still, 1.5, 2, "world anchor ignores a later part transform");
+
+    root.position.set(0, 1, 0);
+    const onRoot = projectObjectAnchor(part.object, worldAnchor, cam, 1000, 1000, true, {
+      anchorSpace: "world",
+      root,
+    });
+    assertPixel(onRoot, 1.5, 3, "world anchor follows root.matrixWorld only");
+  });
+});

@@ -78,7 +78,18 @@ Use Engine A for **every physical object, machine, fluid/thermal/optical device,
 ### 4 Concrete 3D CAD & Volumetric WebGL Craft Rules
 1. **Mechanically connect every sub-assembly:** join housings, rotors, vessels, manifolds, and actuators with real struts, collars, flanges, or necks — **zero floating parts**!
 2. **Lift camera `target.y` slightly negative:** aim camera presets slightly below vertical center (e.g. `target: [0, -0.25, 0]`) so subjects sit slightly higher in the viewport and clear the bottom subtitle bar and expandable `Tune` strip.
-3. **Anchor callouts directly on the part's surface or centerline:** register local anchors via `stage.registerPart(id, obj, { anchor, accent })` directly on the feature (remember: `anchor` is in the registered object's **local** space!) so leaders land accurately and follow moving parts automatically.
+3. **Anchor callouts directly on the part's surface or centerline.** `stage.registerPart(id, obj, { anchor, anchorSpace?, accent })` places the leader dot. `anchorSpace` is `"local"` or `"world"`; the default is `"local"`.
+   - **`"local"` (default).** `anchor` is an offset in the registered object's own space and is transformed by `part.object.matrixWorld`. A sliding piston or rotating rotor keeps its dot. Prefer this, and express the point from the part: `anchor: [0, headH / 2, 0]`.
+   - **`"world"`.** `anchor` is a coordinate in the studio root and is projected only through `root.matrixWorld`. The dot stays pinned to that coordinate if the mesh later moves. Use it when the numbers you have are already global — typically because the mesh was placed with `position.set(x, y, z)`.
+   - **Do not pass those same world coordinates as a local anchor.** `object.matrixWorld` already contains `position`, so the offset is applied twice and the dot leaves the part (seen on a four-stroke `spark_plug`). A static container whose `position` is `(0, 0, 0)` does not need `anchorSpace`: local and world are the same point.
+
+   ```js
+   housing.position.set(0, 0, 0); // static container: local and world coincide
+   stage.registerPart("block", housing, { anchor: [0, 1.2, 0.4], accent: "cobalt" });
+   stage.registerPart("piston", piston.group, { anchor: [0, headH / 2, 0], accent: "orange" }); // local, follows the stroke
+   plug.position.set(x, y, z); // mesh is already in world space
+   stage.registerPart("spark_plug", plug, { anchor: [x, y, z], anchorSpace: "world", accent: "gold" }); // pin the dot; do not add position again
+   ```
 4. **Use real WebGL volumetric shaders for invisible forces — NEVER rigid plastic tubes:**
    - **Wide / diffused airflow, cooling, wind, or intake streams** → use **`airVolume()`** (seamless 360° GLSL domain-warped 3D fBM mist + soft billowing vapor puffs with optical rim-depth weighting so the cutaway core stays razor-sharp).
    - **High-energy hot exhaust, rocket thrust, afterburners, or torches** → use **`jetPlume()`** (nested incandescent inner supersonic core with Mach shock diamonds + turbulent fiery crimson shear sheath + kinetic ember streaks, contained cleanly inside the frame).
@@ -90,7 +101,7 @@ Use Engine A for **every physical object, machine, fluid/thermal/optical device,
 
 | Export | Exact TypeScript Options / Return Shape | Purpose |
 | :--- | :--- | :--- |
-| `createStudioStage` | `(canvas, { theme?, frustumSize?, cameraPresets?, initialCamera?, pixelRatioCap? })` | Builds orthographic museum stage, 4-point lighting, PMREM `RoomEnvironment`, damped `OrbitControls`, and Director bridge (`registerPart`, `setFocus`, `setReveal`, `goToCamera`, `resetCamera`, `setCameraPreset`, `projectAnchor`, `setTheme`, `render`, `resize`, `dispose`). Built-in presets: `hero`, `iso`, `side`, `front`, `intake`, `rear`, `exhaust`, `top`, `closeup`. |
+| `createStudioStage` | `(canvas, { theme?, frustumSize?, cameraPresets?, initialCamera?, pixelRatioCap? })` | Builds orthographic museum stage, 4-point lighting, PMREM `RoomEnvironment`, damped `OrbitControls`, and Director bridge (`registerPart(id, obj, { anchor?, anchorSpace?: "local" \| "world", accent? })`, `setFocus`, `setReveal`, `goToCamera`, `resetCamera`, `setCameraPreset`, `projectAnchor`, `setTheme`, `render`, `resize`, `dispose`). `anchorSpace` defaults to `"local"` (`object.matrixWorld`, follows moving parts). `"world"` uses `root.matrixWorld` only — required when `anchor` repeats a `position.set` coordinate, or the callout is shifted twice. Built-in presets: `hero`, `iso`, `side`, `front`, `intake`, `rear`, `exhaust`, `top`, `closeup`. |
 | `cutawayCylinder` | `{ length, rOuter, rInner, rOuterEnd?, rInnerEnd?, openDeg?, startDeg?, x0?, axis?: "x"\|"y"\|"z", tone?, metalness?, roughness?, segments?: 84, edgeThresholdDeg?: 26 }` | Smooth machined-looking watertight thick-walled revolved shell or tapered cone along `X` (or `Y`/`Z` via `axis`) with closed end rims and clean cutaway faces. |
 | `bladeRing` | `{ rHub, rTip, blades, chord?, thick?, twistDeg?, pitchDeg?, noseLen?, x?, hubLength?, tone?, hubTone? }` | Hub + optional ogive spinner nose + N twisted 3D airfoil blades along `X`. Spin via `.rotation.x += omega`. |
 | `combustorRing` | `{ rInner, rOuter, length, cans?, x?, tone?, openDeg? }` | Cutaway annular burner liner + fuel nozzles + volumetric flickering GLSL flames exposed at `group.userData.flameMeshes` (drive `flame.material.uniforms.uIntensity.value`). |
@@ -133,6 +144,8 @@ export function mount(canvas, ctx = {}) {
   const axle = shaft({ x0: -1.5, length: 3.2, r: 0.14, collars: 3, tone: "graphite" });
   const flow = flowRibbon({ curves: [[[-2.8, 0.9, 0.4], [-0.4, 1.0, 0.4], [2.8, 0.85, 0.4]]], color: "cobalt", speed: 0.6 });
 
+  // These groups sit at the origin, so the anchors are local offsets (the default).
+  // A mesh already placed with position.set needs anchorSpace: "world", or a local offset — not both.
   stage.registerPart("casing", casing, { anchor: [0, 1.5, 0.5], accent: "cobalt" });
   stage.registerPart("rotor", rotor, { anchor: [-1.4, 1.2, 0.4], accent: "orange" });
   stage.registerPart("axle", axle, { anchor: [0.2, -0.1, 0.2], accent: "orange" });

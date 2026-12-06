@@ -214,6 +214,9 @@ export function mount(canvas, ctx = {}) {
     startDeg: -22,
     tone: "clayLight",
   });
+  // anchor is a local offset (anchorSpace defaults to "local") and follows this object.
+  // If you position.set a mesh and the numbers you have are already world coordinates,
+  // pass anchorSpace: "world" — a local anchor would apply that translation twice.
   register("housing", housing, {
     anchor: [-0.8, 1.32, 0.35],
     accent: "cobalt",
