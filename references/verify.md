@@ -24,12 +24,13 @@ A Drawing page is checked by `scripts/check-drawing.mjs`, `scripts/check-arithme
 | desktop viewport, copy budget, details drawer, prediction | (editorial) the page scrolls or clips at 1440×900 or 1920×1080; too many words; the drawer fails to open; the prediction does not pause or explain | Shorten text; the explanation must state the answer |
 | layout | sideways scroll, or label problems, at 390 px | Phone fallback: face labels hide when they do not fit |
 | console | errors or exceptions | |
+| narration numbers | `step N: narration cites "9000 watts", which simModel does not produce across this step's active state, variants, and control bounds (nearest sampled value is 86)` — the same line with `tryOut.successText` when the success sentence is the one that drifted. The check runs in `check-studio.mjs`, not on scene.ts pages | Cite a value `simModel` actually returns for that step (active state, each variant, control min/mid/max). A universal constant the model is not supposed to compute (`20°C`, `18 blades`) goes in the step's or page's `allowNumbers` | |
 
 It also writes desktop and phone screenshots in both themes, a sheet of every step at rest, and a sheet of every transition at five instants, to `shots/<scene>/`.
 
 ## Proving the checks work
 
-`pnpm verify:controls` plants 34 faults, such as reversed paint order, a wrong panel value, a hidden mark, a label lying on a part, a stage that shrinks per step, and unfit labels shown. It requires each fault to be caught while two clean fixtures pass. Run it after changing the kit or the checks.
+`pnpm verify:controls` plants every fault in `CONTROLS`, such as reversed paint order, a wrong panel value, a hidden mark, a label lying on a part, a stage that shrinks per step, unfit labels, and `narration-9000` (a narration that quotes 9000 watts while `simModel` only returns 86 W). That narration fault must be caught with `step 2: narration cites "9000 watts", which simModel does not produce across this step's active state, variants, and control bounds (nearest sampled value is 86)`. It requires each fault to be caught while the clean fixtures pass. Run it after changing the kit or the checks.
 
 `scripts/export-svg.mjs --plant drop-text` must fail the export comparison. `pnpm check:embed` must pass after player or style changes.
 

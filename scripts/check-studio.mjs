@@ -4,6 +4,9 @@
 //   node scripts/check-studio.mjs <page.html> [--shots <dir>] [--fast] [--all-steps]
 //
 // Exits 0 with "studio: passed" when every invariant holds, or exits 1 listing every failure.
+// Narration and tryOut.successText quantities are checked against simModel before Chrome
+// (scripts/lib/narration-numbers.mjs): a cited "9000 watts" fails when the model never
+// produces 9000. Constants the model does not compute belong in allowNumbers.
 
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,6 +14,16 @@ import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/browser.mjs";
+import { auditPageNarration } from "./lib/narration-numbers.mjs";
+
+export {
+  auditNarrationNumbers,
+  auditPageNarration,
+  auditStudioNarration,
+  extractNarrationQuantities,
+  loadSimModelFromHtml,
+  plantedNarrationMismatch,
+} from "./lib/narration-numbers.mjs";
 
 export const CHECK_STAMP_FILE = ".studio-check.json";
 export const BAD_VALUE_RE = /(?:^|[^A-Za-z0-9_])(?:-?Infinity|NaN|undefined)(?:$|[^A-Za-z0-9_])/;
@@ -1016,6 +1029,7 @@ async function main() {
 
   const html = readFileSync(absFile, "utf8");
   const parsedConfig = parseStudioConfigFromHtml(html);
+  const narrationFailures = auditPageNarration(html, parsedConfig);
 
   const url = pathToFileURL(absFile).href;
   const viewports = fast
@@ -1026,7 +1040,7 @@ async function main() {
       ];
 
   const browser = await launchStudioChrome();
-  const allFailures = [];
+  const allFailures = [...narrationFailures];
   let savedShots = [];
   let stepsSummary = 0;
   let variantsSummary = 0;

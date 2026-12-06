@@ -102,6 +102,15 @@ function normalizeSteps(steps) {
       rawCalloutCount: rawCallouts.length,
       callouts,
       tryOut,
+      ...(Array.isArray(s?.allowNumbers) && s.allowNumbers.length
+        ? {
+            allowNumbers: s.allowNumbers.filter(
+              (x) =>
+                (typeof x === "number" && Number.isFinite(x)) ||
+                (typeof x === "string" && x.trim()),
+            ),
+          }
+        : {}),
     };
   });
 }
@@ -1245,6 +1254,15 @@ export function studioPage(o = {}) {
     steps,
     telemetry,
     voice: o.voice ?? null,
+    ...(Array.isArray(o.allowNumbers) && o.allowNumbers.length
+      ? {
+          allowNumbers: o.allowNumbers.filter(
+            (x) =>
+              (typeof x === "number" && Number.isFinite(x)) ||
+              (typeof x === "string" && x.trim()),
+          ),
+        }
+      : {}),
   };
 
   const stepPillsHtml = steps
@@ -1356,6 +1374,7 @@ ${directorCss()}
 
 <script>
 ${cleanedModel}
+globalThis.__vizSimModel = typeof simModel === "function" ? simModel : null;
 ${cleanedBundle}
 const STUDIO_CONFIG = ${safeJson(config)};
 (${directorRuntime.toString()})(STUDIO_CONFIG, typeof simModel === "function" ? simModel : null);

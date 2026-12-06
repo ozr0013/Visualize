@@ -72,6 +72,7 @@ node <dir>/build.mjs && node scripts/check-studio.mjs dist/<slug>.html --shots <
 - `#studio-canvas` renders real non-blank visual content (`>400×300`).
 - `window.__studio` + `window.__studio.diagnostics()` sweeps every step, variant, and Light/Dark theme cleanly.
 - Every telemetry KPI, subtitle, and challenge renders concrete values (no `NaN`, `undefined`, or `Infinity`).
+- Every measured quantity in a step's `narration` and `tryOut.successText` (`80%`, `8:1`, `0.4 mm`, `86 W`, `≥90%`) is produced by `simModel` for that step's active state, variants, or control bounds. A constant the model does not compute (`20°C`, `18 blades`) must be listed in `allowNumbers` or the gate fails with `step N: narration cites "…", which simModel does not produce…`.
 - Every step obeys the **hard ≤ 2 callouts budget** with zero bounding-box overlap and full viewport containment.
 - Captures 4 deterministic inspection PNGs into `<dir>/shots/`:
   - `step0-light.png`

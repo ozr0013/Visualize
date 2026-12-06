@@ -1,14 +1,28 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { studioPage } from "../src/studio/director.mjs";
 import {
+  auditNarrationNumbers,
+  auditPageNarration,
   auditStepMeta,
+  auditStudioNarration,
   checkCalloutChromeOverlap,
   checkVariantOverrideConflict,
   computeVariantKeys,
+  extractNarrationQuantities,
   isBadTelemetryValue,
+  loadSimModelFromHtml,
   parseArgs,
   parseStudioConfigFromHtml,
+  plantedNarrationMismatch,
 } from "./check-studio.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("check-studio — Telemetry Hygiene (isBadTelemetryValue)", () => {
   it("catches blank, whitespace-only, question-mark placeholders, and NaN/undefined/Infinity", () => {
@@ -263,5 +277,165 @@ const STUDIO_CONFIG = {"title":"Demo; Test","steps":[{"step":0,"narration":"A; B
       fast: true,
       allSteps: true,
     });
+  });
+});
+
+describe("check-studio — narration quantities vs simModel", () => {
+  it("ignores bare indexes and complexity, and keeps unit quantities", () => {
+    const ignored = extractNarrationQuantities(
+      'An LRU cache answers every lookup in O(1) time. Slot 1 holds the newest. PUT("E", 71) arrives at step 6.',
+    );
+    assert.deepEqual(ignored, []);
+
+    const cited = extractNarrationQuantities(
+      "An 8:1 airliner puts 80% into the bypass, while a 1:1 fighter puts 65% into the core.",
+    );
+    assert.deepEqual(
+      cited.map((q) => q.raw),
+      ["8:1", "80%", "1:1", "65%"],
+    );
+  });
+
+  it("fails a planted 9000 watts narration when simModel only outputs 86 W", () => {
+    const failures = plantedNarrationMismatch();
+    assert.equal(failures.length, 1);
+    assert.match(
+      failures[0],
+      /step 2: narration cites "9000 watts", which simModel does not produce across this step's active state, variants, and control bounds \(nearest sampled value is 86\)/,
+    );
+
+    const sameClaim = auditStudioNarration(
+      {
+        steps: [
+          {
+            step: 4,
+            narration: "Hold on.",
+            sim: {},
+            tryOut: { successText: "Verified! The core is now dumping 9000 watts." },
+          },
+        ],
+        variants: [{ name: "cruise", defaults: {} }],
+        controls: [],
+      },
+      () => ({ powerW: 86 }),
+    );
+    assert.equal(sameClaim.length, 1);
+    assert.match(sameClaim[0], /step 4: tryOut\.successText cites "9000 watts"/);
+  });
+
+  it("accepts the same watts the model computes, and rounds to the cited precision", () => {
+    const pass = auditNarrationNumbers({
+      step: 1,
+      narration: "The core puts out 86 W, about 80% of the shaft load.",
+      values: [86, 80.4],
+    });
+    assert.deepEqual(pass, []);
+
+    const miss = auditNarrationNumbers({
+      step: 1,
+      narration: "The fan does 82% of the work.",
+      values: [80],
+    });
+    assert.equal(miss.length, 1);
+    assert.match(miss[0], /82%/);
+  });
+
+  it("treats inequalities as envelope checks and opts constants out through allowNumbers", () => {
+    const reached = auditNarrationNumbers({
+      step: 6,
+      narration: "Open the throttle to ≥90% and keep droplets sub-35 µm.",
+      successText: "A wide ≥1.0 mm nozzle stays ≥70 µm.",
+      values: [100, 33, 1.1, 101],
+    });
+    assert.deepEqual(reached, []);
+
+    const absurd = auditNarrationNumbers({
+      step: 6,
+      narration: "The jet now exceeds ≥9000 W.",
+      values: [86, 100],
+    });
+    assert.equal(absurd.length, 1);
+    assert.match(absurd[0], /≥9000 W/);
+
+    const opted = auditNarrationNumbers({
+      step: 0,
+      narration: "Room air is 20°C and the fan has 18 blades, moving 86 W.",
+      allowNumbers: ["20°C", "18 blades"],
+      values: [86],
+    });
+    assert.deepEqual(opted, []);
+
+    const wrongUnit = auditNarrationNumbers({
+      step: 0,
+      narration: "Efficiency is stuck at 20%.",
+      allowNumbers: ["20°C"],
+      values: [86],
+    });
+    assert.equal(wrongUnit.length, 1);
+    assert.match(wrongUnit[0], /20%/);
+  });
+
+  it("reads simModel back out of a built page and rejects 9000 watts there too", () => {
+    const html = studioPage({
+      title: "Plant",
+      sceneId: "narration-plant",
+      steps: [
+        {
+          step: 1,
+          tab: "Power",
+          title: "Power",
+          narration: "The core dumps 9000 watts into the bypass stream.",
+          sim: {},
+        },
+      ],
+      variants: [{ name: "cruise", label: "Cruise", defaults: {} }],
+      controls: [],
+      modelSrc: "function simModel() { return { powerW: 86 }; }",
+      engineBundle: "",
+    });
+    const loaded = loadSimModelFromHtml(html);
+    assert.equal(loaded.error, null);
+    assert.equal(loaded.simModel().powerW, 86);
+    const failures = auditPageNarration(html, parseStudioConfigFromHtml(html));
+    assert.equal(failures.length, 1);
+    assert.match(failures[0], /9000 watts/);
+
+    const allowed = studioPage({
+      title: "Constants",
+      sceneId: "narration-allow",
+      allowNumbers: ["20°C"],
+      steps: [
+        {
+          step: 0,
+          tab: "Air",
+          title: "Air",
+          narration: "Room air is 20°C across 18 blades while the core puts out 86 W.",
+          allowNumbers: ["18 blades"],
+          sim: {},
+        },
+      ],
+      variants: [{ name: "cruise", label: "Cruise", defaults: {} }],
+      controls: [],
+      modelSrc: "function simModel() { return { powerW: 86 }; }",
+      engineBundle: "",
+    });
+    const cfg = parseStudioConfigFromHtml(allowed);
+    assert.deepEqual(cfg.allowNumbers, ["20°C"]);
+    assert.deepEqual(cfg.steps[0].allowNumbers, ["18 blades"]);
+    assert.deepEqual(auditPageNarration(allowed, cfg), []);
+  });
+
+  it("finds no false mismatches on turbofan-studio, venturi-atomizer, and lru-studio", { timeout: 180_000 }, () => {
+    for (const slug of ["turbofan-studio", "venturi-atomizer", "lru-studio"]) {
+      const dir = mkdtempSync(join(tmpdir(), "viz-narr-"));
+      const out = join(dir, `${slug}.html`);
+      execFileSync(process.execPath, [join(ROOT, "examples", slug, "build.mjs"), "--out", out], {
+        cwd: ROOT,
+        stdio: "pipe",
+      });
+      const html = readFileSync(out, "utf8");
+      const failures = auditPageNarration(html, parseStudioConfigFromHtml(html));
+      assert.deepEqual(failures, [], `${slug} narration audit`);
+    }
   });
 });

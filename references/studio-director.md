@@ -71,6 +71,7 @@ Every entry in `steps[]` follows this exact contract:
   reveal: ["fan", "core_casing", "compressor", "combustor", "turbine", "shaft", "core_flow"], // string[] | null
   camera: { preset: "core_burner", zoom: 1.52 },   // named camera preset + optional zoom multiplier
   sim: { throttlePct: 100 },              // step parameter overrides — NEVER override variant-controlled keys!
+  allowNumbers: ["20°C", "18 blades"],    // optional: constants simModel is not meant to compute
   callouts: [                             // HARD BUDGET: MAX 2 per step (MAX 1 outer-margin in Engine C)!
     { target: "compressor", label: "30× axial compressor", place: "top" },
     { target: "combustor",  label: "Steady annular burner", place: "bottom" },
@@ -159,7 +160,7 @@ The Director automatically feeds the exact same `sim` object from `simModel(para
 **Rules:**
 - Never hardcode telemetry strings or display `? %` / `NaN` / `undefined`.
 - Never override a variant-controlled parameter inside `step.sim`.
-- Keep all numbers cited in `narration` and `callouts` consistent with `simModel` defaults (verify with unit tests in `model.test.mjs`).
+- Keep all numbers cited in `narration` and `callouts` consistent with `simModel`. `check-studio` compares each measured quantity in `narration` and `tryOut.successText` with `simModel` across the step's active state, variants, and control bounds (a small rounding tolerance; inequalities such as `≥90%` or `sub-35 µm` must fall inside that envelope). A universal constant the model is not meant to compute (`20°C`, `18 blades`) is an explicit opt-out: `allowNumbers: ["20°C", "18 blades"]` on the step or on `studioPage`.
 - For cyclic machines accepting `t`, make sure `simModel(params, variant, 0)` (and omitting `t`) produces valid, non-`NaN` resting/reference telemetry values.
 
 ---

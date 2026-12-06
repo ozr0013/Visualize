@@ -18,6 +18,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { launch, settle } from "./lib/browser.mjs";
+import { plantedNarrationMismatch } from "./lib/narration-numbers.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CHECKS = readFileSync(join(ROOT, "scripts/lib/checks.js"), "utf8");
@@ -333,6 +334,9 @@ const CONTROLS = [
   { plant: "reduced-motion", expect: "reduced motion" },
   { plant: "layout", expect: "layout" },
   { plant: "contrast-dark", expect: "contrast dark" },
+  // Studio narration audit (check-studio.mjs). Not a scene.ts page plant: the fault is a
+  // narration that quotes 9000 watts while simModel only returns 86 W.
+  { plant: "narration-9000", expect: "narration numbers" },
 ];
 
 // ---- Helpers ------------------------------------------------------------------
@@ -1010,6 +1014,22 @@ try {
     buildTo(fixture, out);
     const results = [];
     for (const c of CONTROLS) {
+      if (c.plant === "narration-9000") {
+        const failures = plantedNarrationMismatch();
+        const caught = failures.some(
+          (f) =>
+            /step 2: narration cites "9000 watts"/.test(f) &&
+            /simModel does not produce/.test(f) &&
+            /nearest sampled value is 86/.test(f),
+        );
+        results.push({
+          control: c.plant,
+          expect: c.expect,
+          caught,
+          failing: caught ? [c.expect] : failures,
+        });
+        continue;
+      }
       const name = c.variant ?? "clean";
       const scene = variants[name];
       if (!scene) throw new Error(`fixture variant ${name} missing`);
