@@ -929,6 +929,18 @@ export function mount(canvas, ctx = {}) {
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
     },
+    getSubjectBounds() {
+      return stage.getSubjectBounds();
+    },
+    getCameraZoom() {
+      return stage.getCameraZoom();
+    },
+    isCameraSettled() {
+      return stage.isCameraSettled();
+    },
+    finishCamera() {
+      stage.finishCamera();
+    },
     update(dt, sim = {}, params = {}) {
       const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0.016;
       elapsed += safeDt;

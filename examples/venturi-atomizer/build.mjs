@@ -130,7 +130,7 @@ const STEPS = [
       "A classic perfume atomizer never touches the liquid with the pump. Instead, it shoots fast air across the top of a narrow straw, pulling perfume upward and shredding it into a floating cloud of micro-droplets.",
     focus: null,
     reveal: ALL_PARTS,
-    camera: { preset: "hero", zoom: 0.98 },
+    camera: { preset: "hero", zoom: 0.94 },
     sim: { pumpSpeedPct: 76 },
     callouts: [
       { target: "venturi_throat", label: "Venturi throat" },
@@ -147,7 +147,7 @@ const STEPS = [
     focus: ["air_pump", "airflow_streamlines"],
     accents: { air_pump: "orange", airflow_streamlines: "cobalt" },
     reveal: DUCT_ONLY,
-    camera: { preset: "pump_duct", zoom: 1.32 },
+    camera: { preset: "pump_duct", zoom: 1.08 },
     sim: { pumpSpeedPct: 76 },
     callouts: [
       { target: "air_pump", label: "Air plunger" },
@@ -168,7 +168,7 @@ const STEPS = [
       airflow_streamlines: "cobalt",
     },
     reveal: THROAT_PRESSURE,
-    camera: { preset: "throat_macro", zoom: 1.72 },
+    camera: { preset: "throat_macro", zoom: 1.18 },
     sim: { pumpSpeedPct: 82 },
     callouts: [
       { target: "venturi_throat", label: "Narrow throat" },
@@ -185,7 +185,7 @@ const STEPS = [
     focus: ["reservoir", "dip_tube", "liquid_rise"],
     accents: { reservoir: "gold", dip_tube: "teal", liquid_rise: "gold" },
     reveal: LIFT_ASSEMBLY,
-    camera: { preset: "lift_focus", zoom: 1.18 },
+    camera: { preset: "lift_focus", zoom: 1.12 },
     sim: { pumpSpeedPct: 78 },
     callouts: [
       { target: "reservoir", label: "Atmospheric push" },
@@ -206,7 +206,7 @@ const STEPS = [
       mist_plume: "orange",
     },
     reveal: ALL_PARTS,
-    camera: { preset: "mist_focus", zoom: 1.28 },
+    camera: { preset: "mist_focus", zoom: 1.0 },
     sim: { pumpSpeedPct: 84 },
     callouts: [
       { target: "venturi_throat", label: "Air shear breakup" },
@@ -222,7 +222,7 @@ const STEPS = [
       "Pinching down to a 0.4 mm perfume nozzle multiplies air speed and pressure drop, shattering the stream into a sub-35 µm weightless mist. Widening to a 1.1 mm nozzle drops air speed sharply and spits heavy coarse droplets.",
     focus: null,
     reveal: ALL_PARTS,
-    camera: { preset: "compare", zoom: 0.92 },
+    camera: { preset: "compare", zoom: 0.88 },
     sim: { pumpSpeedPct: 76 },
     callouts: [
       { target: "venturi_throat", label: "Throat diameter" },

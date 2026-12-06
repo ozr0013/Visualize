@@ -5,14 +5,19 @@
 //
 // Exits 0 with "studio: passed" when every invariant holds, or exits 1 listing every failure.
 
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import puppeteer from "puppeteer-core";
 import { chromePath } from "./lib/browser.mjs";
 
 export const CHECK_STAMP_FILE = ".studio-check.json";
+/** Pixel-overlap line the planted studio-occlusion page must produce. */
+export const SUBJECT_CHROME_PLANT_RE =
+  /subject overlaps (?:#sd-subtitle|#sd-challenge|\.sd-dock) by \d+(?:\.\d+)?x\d+(?:\.\d+)?px/;
 export const BAD_VALUE_RE = /(?:^|[^A-Za-z0-9_])(?:-?Infinity|NaN|undefined)(?:$|[^A-Za-z0-9_])/;
 
 export function normalizeEngineId(engine) {
@@ -64,6 +69,78 @@ export function checkCalloutChromeOverlap(callouts, chromeRects, tolerance = 2) 
           message: `callout "${box.label ?? box.target ?? ""}" overlaps ${chrome.name ?? "chrome"} by ${Math.round(overlapX)}x${Math.round(overlapY)}px`,
         });
       }
+    }
+  }
+  return conflicts;
+}
+
+/** Hero, compare, and overview must stay clear. A macro closeup may graze. */
+export const STRICT_SUBJECT_PRESETS = new Set(["hero", "compare", "overview"]);
+export const SUBJECT_CHROME_STRICT_PX = 2;
+export const SUBJECT_CHROME_MACRO_PX = 8;
+export const SUBJECT_CHROME_MACRO_ZOOM = 1.5;
+export const SUBJECT_CHROME_MACRO_HEIGHT_FRAC = 0.04;
+
+function roundPx(n) {
+  return Math.round(n * 10) / 10;
+}
+
+/**
+ * Overlap allowed between the solid subject and floating chrome.
+ * Strict steps (and any shot below macro zoom) use 2px, the same brush the
+ * callout check allows. A macro closeup (`zoom >= 1.5` and not hero / compare /
+ * overview) may overlap by 8px or 4% of the subject height, whichever is larger.
+ */
+export function subjectChromeOverlapTolerance(subject, { zoom = 1, preset = "" } = {}) {
+  const name = String(preset ?? "").trim().toLowerCase();
+  const z = Number(zoom);
+  const macro =
+    Number.isFinite(z) && z >= SUBJECT_CHROME_MACRO_ZOOM && !STRICT_SUBJECT_PRESETS.has(name);
+  if (!macro) return SUBJECT_CHROME_STRICT_PX;
+  const height = Number(subject?.h);
+  const frac = Number.isFinite(height) && height > 0 ? SUBJECT_CHROME_MACRO_HEIGHT_FRAC * height : 0;
+  return Math.max(SUBJECT_CHROME_MACRO_PX, frac);
+}
+
+/**
+ * Compare the projected subject box with visible director chrome.
+ * Returns one conflict per chrome element, with both overlap axes in pixels.
+ */
+export function checkSubjectChromeOverlap(subject, chromeRects, options = {}) {
+  const conflicts = [];
+  if (!subject || !(subject.w > 0) || !(subject.h > 0) || !Array.isArray(chromeRects)) return conflicts;
+  const tolerance = Number.isFinite(options.tolerance)
+    ? options.tolerance
+    : subjectChromeOverlapTolerance(subject, options);
+
+  for (const chrome of chromeRects) {
+    if (!chrome || !(chrome.w > 0) || !(chrome.h > 0)) continue;
+    const overlapX = Math.min(subject.x + subject.w, chrome.x + chrome.w) - Math.max(subject.x, chrome.x);
+    const overlapY = Math.min(subject.y + subject.h, chrome.y + chrome.h) - Math.max(subject.y, chrome.y);
+    if (overlapX > tolerance && overlapY > tolerance) {
+      const chromeName = chrome.name ?? "chrome";
+      conflicts.push({
+        chromeName,
+        overlapX: roundPx(overlapX),
+        overlapY: roundPx(overlapY),
+        tolerance: roundPx(tolerance),
+        subject: {
+          x: roundPx(subject.x),
+          y: roundPx(subject.y),
+          w: roundPx(subject.w),
+          h: roundPx(subject.h),
+        },
+        chrome: {
+          x: roundPx(chrome.x),
+          y: roundPx(chrome.y),
+          w: roundPx(chrome.w),
+          h: roundPx(chrome.h),
+        },
+        message:
+          `subject overlaps ${chromeName} by ${roundPx(overlapX)}x${roundPx(overlapY)}px ` +
+          `(subject ${roundPx(subject.x)},${roundPx(subject.y)} ${roundPx(subject.w)}x${roundPx(subject.h)}; ` +
+          `${chromeName} ${roundPx(chrome.x)},${roundPx(chrome.y)} ${roundPx(chrome.w)}x${roundPx(chrome.h)})`,
+      });
     }
   }
   return conflicts;
@@ -258,6 +335,18 @@ export function auditStepMeta(stepMeta, context = {}) {
     }
   }
 
+  // 4b. Solid subject vs floating chrome (subtitle, dock, challenge card)
+  if (stepMeta.subjectBounds && Array.isArray(stepMeta.chromeRects) && stepMeta.chromeRects.length > 0) {
+    const subjectConflicts = checkSubjectChromeOverlap(stepMeta.subjectBounds, stepMeta.chromeRects, {
+      zoom: stepMeta.cameraZoom ?? stepMeta.camera?.zoom ?? 1,
+      preset: stepMeta.cameraPreset ?? stepMeta.camera?.preset ?? "",
+      tolerance: context.subjectChromeTolerance,
+    });
+    for (const c of subjectConflicts) {
+      failures.push(`${prefix}: ${c.message}`);
+    }
+  }
+
   // 5. Strict telemetry hygiene (zero blank, `?`, NaN/undefined/Infinity)
   for (const item of Array.isArray(stepMeta.telemetry) ? stepMeta.telemetry : []) {
     if (isBadTelemetryValue(item?.value)) {
@@ -379,6 +468,13 @@ async function launchStudioChrome() {
       "Chrome could not start. If running inside a sandbox, run this command outside the sandbox or in a normal terminal.";
     throw new Error(`${e?.message ?? e}\n${hint}`, { cause: e });
   }
+}
+
+async function settleStudioCamera(page) {
+  await page.evaluate(() => {
+    if (typeof window.__studio?.settleCamera === "function") window.__studio.settleCamera();
+  });
+  await settleFrames(page, 2);
 }
 
 async function settleFrames(page, frames = 4) {
@@ -618,9 +714,12 @@ async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfi
     //    telemetry hygiene, callout/chrome overlap, challenge compile & non-trivial arrival
     const tryOutStepIndices = [];
 
+    let reportedMissingSubjectBounds = false;
+
     for (let k = 0; k < stepCount; k++) {
       await page.evaluate((idx) => window.__studio.seekStep(idx), k);
       await settleFrames(page, 6);
+      await settleStudioCamera(page);
 
       const snap = await page.evaluate(() => {
         const st = window.__studio.state();
@@ -662,6 +761,9 @@ async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfi
           vw: window.innerWidth,
           vh: window.innerHeight,
           chromeRects,
+          subjectBounds: st?.subjectBounds ?? null,
+          hasSubjectBounds: st?.hasSubjectBounds === true,
+          cameraZoom: typeof st?.cameraZoom === "number" ? st.cameraZoom : null,
           telemetryText: telEl ? telEl.textContent || "" : "",
           subtitleText: subTextEl ? subTextEl.textContent || "" : "",
           challengeVisible: Boolean(chEl && !chEl.hidden),
@@ -672,9 +774,15 @@ async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfi
         };
       });
 
-      const { state, liveDiag, vw, vh, chromeRects } = snap;
+      const { state, liveDiag, vw, vh, chromeRects, subjectBounds, hasSubjectBounds, cameraZoom } = snap;
       if (state.step !== k) {
         failures.push(`[${vp.label}] step ${k}: seekStep(${k}) landed on step ${state.step}`);
+      }
+      if (!hasSubjectBounds && !reportedMissingSubjectBounds) {
+        reportedMissingSubjectBounds = true;
+        failures.push(
+          `[${vp.label}] subject bounds API missing: expose controller.getSubjectBounds() and forward it from the scene`,
+        );
       }
 
       const dStep = liveDiag?.stepsMeta?.[k] ?? diagStepsMeta[k] ?? null;
@@ -724,6 +832,8 @@ async function auditViewport(browser, url, vp, { shotsDir, allSteps, parsedConfi
           tryOutCompiledOk,
           challengeVerifiedOnArrival: Boolean(state.challenge?.verified),
           chromeRects,
+          subjectBounds,
+          cameraZoom: cameraZoom ?? sStep.camera?.zoom ?? 1,
         },
         {
           engine,
@@ -1095,6 +1205,36 @@ async function main() {
   console.log(
     `studio: passed (${file}, ${stepsSummary} steps, ${variantsSummary} variants, ${viewports.map((v) => v.label).join(" + ")})`,
   );
+}
+
+/**
+ * Build the planted occlusion page and run this checker on it.
+ * Caught means the process failed and named the pixel overlap.
+ */
+export function runPlantedSubjectChrome(root) {
+  const out = join(tmpdir(), `studio-occlusion-${process.pid}.html`);
+  try {
+    execFileSync(process.execPath, [join(root, "test/fixtures/studio-occlusion/build.mjs"), "--out", out], {
+      stdio: "pipe",
+      encoding: "utf8",
+      maxBuffer: 8 * 1024 * 1024,
+    });
+    let output = "";
+    let status = 0;
+    try {
+      output = execFileSync(process.execPath, [join(root, "scripts/check-studio.mjs"), out, "--fast"], {
+        encoding: "utf8",
+        stdio: "pipe",
+        maxBuffer: 8 * 1024 * 1024,
+      });
+    } catch (err) {
+      status = typeof err?.status === "number" ? err.status : 1;
+      output = `${err?.stdout ?? ""}\n${err?.stderr ?? ""}`;
+    }
+    return { status, output, caught: status !== 0 && SUBJECT_CHROME_PLANT_RE.test(output) };
+  } finally {
+    rmSync(out, { force: true });
+  }
 }
 
 const isDirectRun =

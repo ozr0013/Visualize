@@ -1,14 +1,21 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   auditStepMeta,
   checkCalloutChromeOverlap,
+  checkSubjectChromeOverlap,
   checkVariantOverrideConflict,
   computeVariantKeys,
   isBadTelemetryValue,
   parseArgs,
   parseStudioConfigFromHtml,
+  runPlantedSubjectChrome,
+  SUBJECT_CHROME_PLANT_RE,
 } from "./check-studio.mjs";
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("check-studio — Telemetry Hygiene (isBadTelemetryValue)", () => {
   it("catches blank, whitespace-only, question-mark placeholders, and NaN/undefined/Infinity", () => {
@@ -222,6 +229,81 @@ describe("check-studio — Callout vs Chrome Overlap (2px tolerance)", () => {
   });
 });
 
+describe("check-studio — Subject vs chrome clearance", () => {
+  const chrome = [
+    { name: "#sd-subtitle", x: 420, y: 760, w: 600, h: 48 },
+    { name: "#sd-challenge", x: 1060, y: 120, w: 340, h: 150 },
+    { name: ".sd-dock", x: 440, y: 828, w: 560, h: 52 },
+  ];
+  // Subject hangs through the subtitle and the dock. 200px tall, so 4% is 8px.
+  const occluded = { x: 480, y: 700, w: 480, h: 200 };
+
+  it("reports exact pixel overlap against the subtitle and the dock on a hero step", () => {
+    const conflicts = checkSubjectChromeOverlap(occluded, chrome, { zoom: 1, preset: "hero" });
+    const sub = conflicts.find((c) => c.chromeName === "#sd-subtitle");
+    const dock = conflicts.find((c) => c.chromeName === ".sd-dock");
+    assert.ok(sub, "expected a subtitle overlap");
+    assert.ok(dock, "expected a dock overlap");
+    assert.equal(sub.overlapX, 480);
+    assert.equal(sub.overlapY, 48);
+    assert.equal(dock.overlapX, 480);
+    assert.equal(dock.overlapY, 52);
+    assert.match(sub.message, /subject overlaps #sd-subtitle by 480x48px \(subject 480,700 480x200; #sd-subtitle 420,760 600x48\)/);
+    assert.match(dock.message, /subject overlaps \.sd-dock by 480x52px/);
+
+    const fails = auditStepMeta(
+      {
+        step: 0,
+        rawCalloutCount: 0,
+        callouts: [],
+        visibleCallouts: [],
+        chromeRects: chrome,
+        subjectBounds: occluded,
+        cameraZoom: 1,
+        cameraPreset: "hero",
+      },
+      { engine: "A", viewport: { width: 1440, height: 900 } },
+    );
+    assert.ok(fails.some((f) => f.includes(sub.message)));
+    assert.ok(fails.some((f) => /subject overlaps \.sd-dock by 480x52px/.test(f)));
+  });
+
+  it("fails a hero closeup hard even when zoom is past 1.5", () => {
+    const graze = { x: 500, y: 750, w: 200, h: 40 };
+    const conflicts = checkSubjectChromeOverlap(graze, chrome, { zoom: 1.8, preset: "hero" });
+    assert.equal(conflicts.length, 1);
+    assert.equal(conflicts[0].chromeName, "#sd-subtitle");
+    assert.equal(conflicts[0].overlapY, 30);
+  });
+
+  it("allows a macro closeup to graze by 8px or 4% of subject height", () => {
+    // Subject bottom sits 6px into the subtitle. 4% of 166px is under 8, so the 8px allowance applies.
+    const light = { x: 500, y: 600, w: 200, h: 166 };
+    const allowed = checkSubjectChromeOverlap(light, chrome, { zoom: 1.6, preset: "closeup" });
+    assert.deepEqual(allowed, []);
+
+    // 30px into the bar is past both allowances.
+    const deep = { x: 500, y: 600, w: 200, h: 190 };
+    const blocked = checkSubjectChromeOverlap(deep, chrome, { zoom: 1.6, preset: "closeup" });
+    assert.equal(blocked.length, 1);
+    assert.equal(blocked[0].chromeName, "#sd-subtitle");
+
+    // A tall subject may cross by just under 4% of its height (15px of a 375px subject).
+    const tallOk = { x: 500, y: 400, w: 200, h: 375 };
+    const tallPass = checkSubjectChromeOverlap(tallOk, chrome, { zoom: 2, preset: "detail" });
+    assert.deepEqual(tallPass, []);
+  });
+
+  it("ignores a subject that clears the chrome and a missing subject", () => {
+    const clear = checkSubjectChromeOverlap({ x: 480, y: 180, w: 480, h: 420 }, chrome, {
+      zoom: 1,
+      preset: "overview",
+    });
+    assert.deepEqual(clear, []);
+    assert.deepEqual(checkSubjectChromeOverlap(null, chrome, { preset: "hero" }), []);
+  });
+});
+
 describe("check-studio — Variant-Key Override Conflict (Pill Desync)", () => {
   it("catches step.sim explicitly setting a distinguishing variant key", () => {
     const variants = [
@@ -263,5 +345,17 @@ const STUDIO_CONFIG = {"title":"Demo; Test","steps":[{"step":0,"narration":"A; B
       fast: true,
       allSteps: true,
     });
+  });
+});
+
+describe("check-studio — planted subject behind the subtitle and dock", () => {
+  it("fails test/fixtures/studio-occlusion with exact pixel overlap", () => {
+    const result = runPlantedSubjectChrome(ROOT);
+    assert.equal(
+      result.caught,
+      true,
+      `planted page was not caught (status ${result.status}).\n${result.output.slice(-2500)}`,
+    );
+    assert.match(result.output, SUBJECT_CHROME_PLANT_RE);
   });
 });

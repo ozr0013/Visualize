@@ -169,12 +169,14 @@ function buildPressurePocketMesh() {
 }
 
 const CAMERA_PRESETS = {
-  hero: { position: [-3.4, 2.2, 10.6], target: [0.35, -0.58, 0], zoom: 0.98 },
-  pump_duct: { position: [-3.2, 2.1, 8.8], target: [-0.85, 0.35, 0], zoom: 1.32 },
-  throat_macro: { position: [-1.4, 1.9, 7.6], target: [0.28, 0.45, 0], zoom: 1.72 },
-  lift_focus: { position: [-2.8, 1.4, 9.2], target: [0.15, -0.92, 0], zoom: 1.18 },
-  mist_focus: { position: [-1.2, 1.8, 8.8], target: [1.45, 0.38, 0], zoom: 1.28 },
-  compare: { position: [-3.2, 2.1, 10.8], target: [-0.15, -0.62, 0], zoom: 0.92 },
+  // Look-at points sit below the hardware so the barrel clears the subtitle
+  // and the dock. Closeups stay close without dropping the shell into the chrome.
+  hero: { position: [-3.4, 2.2, 10.6], target: [0.35, -0.88, 0], zoom: 0.94 },
+  pump_duct: { position: [-3.2, 2.1, 8.8], target: [-0.85, -0.85, 0], zoom: 1.08 },
+  throat_macro: { position: [-1.4, 1.9, 7.6], target: [0.28, -1.15, 0], zoom: 1.18 },
+  lift_focus: { position: [-2.8, 1.4, 9.2], target: [0.15, -1.08, 0], zoom: 1.12 },
+  mist_focus: { position: [-1.2, 1.8, 8.8], target: [1.45, -1.0, 0], zoom: 1.0 },
+  compare: { position: [-3.2, 2.1, 10.8], target: [-0.15, -0.72, 0], zoom: 0.88 },
 };
 
 function clamp(v, lo, hi) {
@@ -652,6 +654,18 @@ export function mount(canvas, ctx = {}) {
     },
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
+    },
+    getSubjectBounds() {
+      return stage.getSubjectBounds();
+    },
+    getCameraZoom() {
+      return stage.getCameraZoom();
+    },
+    isCameraSettled() {
+      return stage.isCameraSettled();
+    },
+    finishCamera() {
+      stage.finishCamera();
     },
     update(dt, sim = {}, params = {}) {
       const safeDt = Number.isFinite(dt) ? clamp(dt, 0, 0.1) : 0.016;

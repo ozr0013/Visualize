@@ -23,6 +23,8 @@ import {
   mistCone,
   pipe,
   pistonPlunger,
+  measureSubjectBounds,
+  projectBoxToViewport,
   projectObjectAnchor,
   shaft,
   spring,
@@ -708,5 +710,110 @@ describe("Engine A — Fluid, Glass & Aerosol Primitives", () => {
       }
       assert.ok(m.determinant() > 1e-12, `jetPlume spark ${i} matrix must be non-degenerate`);
     }
+  });
+});
+
+describe("Engine A — getSubjectBounds projection", () => {
+  function frontCamera(zoom = 1): THREE.OrthographicCamera {
+    const camera = new THREE.OrthographicCamera(-5, 5, 3, -3, 0.1, 100);
+    camera.position.set(0, 0, 10);
+    camera.lookAt(0, 0, 0);
+    camera.zoom = zoom;
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+    return camera;
+  }
+
+  function closeTo(actual: number, expected: number, label: string): void {
+    assert.ok(
+      Math.abs(actual - expected) < 0.6,
+      `${label}: expected ${expected}, got ${actual}`,
+    );
+  }
+
+  it("projects the 8 world corners of an axis-aligned box into viewport pixels", () => {
+    const box = new THREE.Box3(new THREE.Vector3(-2, -1, -0.5), new THREE.Vector3(2, 1, 0.5));
+    const bounds = projectBoxToViewport(box, frontCamera(), 200, 120);
+    assert.ok(bounds);
+    // NDC x = worldX / 5, y = worldY / 3. Screen y grows downward.
+    closeTo(bounds.x, 60, "x");
+    closeTo(bounds.y, 40, "y");
+    closeTo(bounds.w, 80, "w");
+    closeTo(bounds.h, 40, "h");
+  });
+
+  it("grows the projected box when the camera zooms in", () => {
+    const box = new THREE.Box3(new THREE.Vector3(-2, -1, -0.5), new THREE.Vector3(2, 1, 0.5));
+    const bounds = projectBoxToViewport(box, frontCamera(2), 200, 120);
+    assert.ok(bounds);
+    // zoom 2 halves the frustum, so the same box covers twice the pixels.
+    closeTo(bounds.x, 20, "x");
+    closeTo(bounds.w, 160, "w");
+    closeTo(bounds.h, 80, "h");
+  });
+
+  it("measures only visible solids, leaving out the floor, mist tails, and hidden parts", () => {
+    const solid = new THREE.Mesh(new THREE.BoxGeometry(2, 2, 2));
+    solid.name = "block";
+    solid.position.set(0, 0, 0);
+    solid.updateMatrixWorld(true);
+
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(30, 1, 1));
+    tail.name = "mist_tail";
+    tail.userData.isMistCone = true;
+    tail.position.set(20, 0, 0);
+    tail.updateMatrixWorld(true);
+
+    const floor = baseMount({ y: -6, radius: 12 });
+    floor.updateMatrixWorld(true);
+
+    const hidden = new THREE.Mesh(new THREE.BoxGeometry(8, 8, 8));
+    hidden.visible = false;
+    hidden.position.set(0, 4, 0);
+    hidden.updateMatrixWorld(true);
+
+    const faded = new THREE.Mesh(new THREE.BoxGeometry(6, 6, 6));
+    faded.position.set(0, -3, 0);
+    faded.updateMatrixWorld(true);
+
+    const bounds = measureSubjectBounds(
+      [
+        { object: solid, revealAlpha: 1 },
+        { object: tail, revealAlpha: 1 },
+        { object: floor, revealAlpha: 1 },
+        { object: hidden, revealAlpha: 1 },
+        { object: faded, revealAlpha: 0.02 },
+      ],
+      frontCamera(),
+      200,
+      120,
+    );
+    assert.ok(bounds);
+    // Solid is 2×2 centered: world x,y ∈ [-1, 1] → pixels x 80..120, y 40..80.
+    closeTo(bounds.x, 80, "x");
+    closeTo(bounds.y, 40, "y");
+    closeTo(bounds.w, 40, "w");
+    closeTo(bounds.h, 40, "h");
+  });
+
+  it("uses the mesh silhouette, which is tighter than the empty corners of one world box", () => {
+    const cyl = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 2, 48));
+    cyl.rotation.z = Math.PI / 2;
+    cyl.updateMatrixWorld(true);
+    const camera = new THREE.OrthographicCamera(-4, 4, 3, -3, 0.1, 100);
+    camera.position.set(6, 5, 7);
+    camera.lookAt(0, 0, 0);
+    camera.updateProjectionMatrix();
+    camera.updateMatrixWorld(true);
+
+    const silhouette = measureSubjectBounds([{ object: cyl, revealAlpha: 1 }], camera, 400, 300);
+    const loose = projectBoxToViewport(new THREE.Box3().setFromObject(cyl), camera, 400, 300);
+    assert.ok(silhouette && loose);
+    assert.ok(
+      silhouette.h < loose.h - 4,
+      `silhouette height ${silhouette.h} should be tighter than the world-box height ${loose.h}`,
+    );
+    assert.ok(silhouette.w <= loose.w + 0.5);
+    assert.ok(silhouette.h <= loose.h + 0.5);
   });
 });

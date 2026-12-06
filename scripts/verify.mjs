@@ -17,6 +17,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { runPlantedSubjectChrome } from "./check-studio.mjs";
 import { launch, settle } from "./lib/browser.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -333,6 +334,9 @@ const CONTROLS = [
   { plant: "reduced-motion", expect: "reduced motion" },
   { plant: "layout", expect: "layout" },
   { plant: "contrast-dark", expect: "contrast dark" },
+  // Studio pages are not scene.ts figures. This control builds the planted occlusion
+  // page and requires check-studio to name the pixel overlap with the subtitle or dock.
+  { plant: "subject-chrome", expect: "subject chrome", studio: true },
 ];
 
 // ---- Helpers ------------------------------------------------------------------
@@ -1010,6 +1014,17 @@ try {
     buildTo(fixture, out);
     const results = [];
     for (const c of CONTROLS) {
+      if (c.studio) {
+        const planted = runPlantedSubjectChrome(ROOT);
+        results.push({
+          control: c.plant,
+          expect: c.expect,
+          caught: planted.caught,
+          failing: planted.caught ? [c.expect] : [`not caught (status ${planted.status})`],
+        });
+        if (!planted.caught) console.error(planted.output.slice(-1500));
+        continue;
+      }
       const name = c.variant ?? "clean";
       const scene = variants[name];
       if (!scene) throw new Error(`fixture variant ${name} missing`);

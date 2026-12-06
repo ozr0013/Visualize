@@ -1164,10 +1164,20 @@ function directorRuntime(CONFIG, externalSimModel) {
     setSim: (patch) => setSim(patch),
     setTheme: (t) => setTheme(t),
     toggleControls: (open) => toggleControls(open),
+    settleCamera: () => {
+      try {
+        controller?.finishCamera?.();
+      } catch (err) {
+        console.error("[studio] finishCamera threw:", err);
+        recordIssue("runtime", "finishCamera", err);
+      }
+    },
     diagnostics: () => ({
       engineKind: controller?.engineKind ?? (document.querySelector?.(".ec-svg") ? "C" : "A"),
       registeredIds: typeof controller?.getRegisteredIds === "function" ? controller.getRegisteredIds() : null,
       cameraPresets: typeof controller?.getCameraPresets === "function" ? controller.getCameraPresets() : null,
+      hasSubjectBounds: typeof controller?.getSubjectBounds === "function",
+      subjectBounds: typeof controller?.getSubjectBounds === "function" ? (controller.getSubjectBounds() ?? null) : null,
       variantKeys: Array.from(variantKeys),
       controls: CONTROLS.slice(),
       stepsMeta: STEPS.map((s, idx) => ({
@@ -1198,6 +1208,11 @@ function directorRuntime(CONFIG, externalSimModel) {
       sim: state.simOut,
       telemetry: state.telemetrySnapshot.slice(),
       callouts: state.calloutBoxes.slice(),
+      hasSubjectBounds: typeof controller?.getSubjectBounds === "function",
+      subjectBounds:
+        typeof controller?.getSubjectBounds === "function" ? (controller.getSubjectBounds() ?? null) : null,
+      cameraZoom: typeof controller?.getCameraZoom === "function" ? controller.getCameraZoom() : null,
+      cameraSettled: typeof controller?.isCameraSettled === "function" ? Boolean(controller.isCameraSettled()) : true,
       challenge: {
         active: Boolean(STEPS[state.step]?.tryOut && challengeEl && !challengeEl.hidden),
         verified: state.verifiedSteps.has(state.step),

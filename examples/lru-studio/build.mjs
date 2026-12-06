@@ -233,7 +233,7 @@ const STEPS = [
       "Every slot you remove from the rail tightens eviction pressure. Switch to Tight Memory (Cap 3) or open Tune to drag Capacity and scrub through each access step live.",
     focus: null,
     reveal: REVEAL_ALL,
-    camera: { preset: "overview", zoom: 0.98 },
+    camera: { preset: "lab", zoom: 0.74 },
     sim: { accessStep: 4 },
     callouts: [{ target: "recency_rail_evict", label: "Eviction drop-off", place: "bottom" }],
     tryOut: {

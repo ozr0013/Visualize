@@ -21,6 +21,8 @@ const CAMERA_PRESETS = {
   strip_focus: { x: 560, y: 244, zoom: 1.08 },
   rail_focus: { x: 560, y: 344, zoom: 1.04 },
   evict_focus: { x: 604, y: 314, zoom: 1.0 },
+  // Step with the challenge card: pull back and down so the rail clears the card.
+  lab: { x: 420, y: 230, zoom: 0.74 },
 };
 
 const ALL_KEYS = ["A", "B", "C", "D", "E", "F"];
@@ -191,6 +193,18 @@ export function mount(canvas, ctx = {}) {
     },
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
+    },
+    getSubjectBounds() {
+      return stage.getSubjectBounds();
+    },
+    getCameraZoom() {
+      return stage.getCameraZoom();
+    },
+    isCameraSettled() {
+      return stage.isCameraSettled();
+    },
+    finishCamera() {
+      stage.finishCamera();
     },
     update(dt, sim = {}) {
       const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(0.1, dt)) : 0.016;
