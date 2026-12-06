@@ -13,6 +13,8 @@ import {
   buildGlassVesselGeometry,
   buildLiquidVolumeGeometry,
   combustorRing,
+  connectingRod,
+  crankThrow,
   cutawayCylinder,
   flowRibbon,
   gasVolume,
@@ -23,8 +25,11 @@ import {
   mistCone,
   pipe,
   pistonPlunger,
+  poppetValve,
   projectObjectAnchor,
   shaft,
+  solveCrankSlider,
+  sparkPlug,
   spring,
 } from "./engine-a.ts";
 
@@ -708,5 +713,275 @@ describe("Engine A — Fluid, Glass & Aerosol Primitives", () => {
       }
       assert.ok(m.determinant() > 1e-12, `jetPlume spark ${i} matrix must be non-degenerate`);
     }
+  });
+});
+
+const CLAY_HEX = new Set<number>(Object.values(MONOCHROME_TOKENS));
+
+function assertClayTokensAndEdges(group: THREE.Object3D, label: string): void {
+  let edged = 0;
+  group.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    const mats = Array.isArray(child.material) ? child.material : [child.material];
+    for (const mat of mats) {
+      if (!(mat instanceof THREE.MeshStandardMaterial)) continue;
+      if (mat.userData.isSpark || child.userData.isSpark) {
+        assert.equal(mat.color.getHex(), ACCENT_TOKENS.ember, `${label}/${child.name}: spark uses ember`);
+        assert.equal(mat.emissive.getHex(), ACCENT_TOKENS.ember, `${label}/${child.name}: spark emissive is ember`);
+        continue;
+      }
+      assert.ok(
+        CLAY_HEX.has(mat.color.getHex()),
+        `${label}/${child.name}: color ${mat.color.getHex().toString(16)} is not a clay token`,
+      );
+    }
+    if (child.userData.isSpark || child.name.startsWith("spring_cap")) return;
+    const edge = child.children.find(
+      (c) => c instanceof THREE.LineSegments && c.userData.isArchitecturalEdge,
+    );
+    assert.ok(edge, `${label}/${child.name}: missing EdgesGeometry contour`);
+    edged += 1;
+  });
+  assert.ok(edged > 0, `${label}: expected architectural edges`);
+}
+
+function assertClosedMeshes(group: THREE.Object3D, label: string): void {
+  group.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    if (child.name.startsWith("spring_")) return;
+    assertWatertightAndOutward(child.geometry, `${label}/${child.name || "mesh"}`);
+  });
+}
+
+describe("Engine A — reciprocating primitives", () => {
+  it("solveCrankSlider keeps the wrist pin on the axis, one rod-length from the crankpin", () => {
+    const r = 0.4;
+    const l = 1.55;
+    const top = solveCrankSlider(0, r, l);
+    assert.ok(Math.abs(top.crankpin.x) < 1e-12);
+    assert.ok(Math.abs(top.crankpin.y - r) < 1e-12);
+    assert.ok(Math.abs(top.wrist.x) < 1e-12);
+    assert.ok(Math.abs(top.wrist.y - (r + l)) < 1e-12);
+    assert.ok(Math.abs(top.rodAngle) < 1e-12);
+
+    const bottom = solveCrankSlider(Math.PI, r, l);
+    assert.ok(Math.abs(bottom.crankpin.y - -r) < 1e-12);
+    assert.ok(Math.abs(bottom.wrist.y - (l - r)) < 1e-12);
+    assert.ok(Math.abs(top.wrist.y - bottom.wrist.y - 2 * r) < 1e-12);
+
+    const side = solveCrankSlider(Math.PI / 2, r, l);
+    assert.ok(Math.abs(side.crankpin.x - r) < 1e-12);
+    assert.ok(Math.abs(side.crankpin.y) < 1e-12);
+    assert.ok(Math.abs(side.wrist.x) < 1e-12);
+    assert.ok(Math.abs(side.wrist.y - Math.sqrt(l * l - r * r)) < 1e-12);
+
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    for (let i = 0; i < 36; i++) {
+      const theta = (i / 36) * Math.PI * 2 - 1.3;
+      const sol = solveCrankSlider(theta, r, l);
+      const mirror = solveCrankSlider(-theta, r, l);
+      assert.ok(Math.abs(sol.wrist.x) < 1e-12, `wrist left the cylinder axis at ${theta}`);
+      assert.ok(Math.abs(Math.hypot(sol.crankpin.x, sol.crankpin.y) - r) < 1e-12);
+      const span = Math.hypot(sol.wrist.x - sol.crankpin.x, sol.wrist.y - sol.crankpin.y);
+      assert.ok(Math.abs(span - l) < 1e-9, `rod length drifted to ${span}`);
+      assert.ok(Math.abs(sol.crankpin.x + mirror.crankpin.x) < 1e-12);
+      assert.ok(Math.abs(sol.wrist.y - mirror.wrist.y) < 1e-12);
+      yMin = Math.min(yMin, sol.wrist.y);
+      yMax = Math.max(yMax, sol.wrist.y);
+    }
+    assert.ok(yMax - yMin <= 2 * r + 1e-9);
+    assert.ok(yMax - yMin > 1.9 * r);
+  });
+
+  it("solveCrankSlider rejects a rod that cannot reach the cylinder axis", () => {
+    assert.throws(() => solveCrankSlider(0, 1, 1), RangeError);
+    assert.throws(() => solveCrankSlider(0, 0.5, 0.4), RangeError);
+    assert.throws(() => solveCrankSlider(0, 0, 1.2), RangeError);
+    assert.throws(() => solveCrankSlider(0, -0.2, 1.2), RangeError);
+    assert.throws(() => solveCrankSlider(Number.NaN, 0.4, 1.2), RangeError);
+    assert.throws(() => solveCrankSlider(0, 0.4, Number.POSITIVE_INFINITY), RangeError);
+  });
+
+  it("crankThrow orbits the pin on the throw circle and keeps the counterweight opposite", () => {
+    const throwRadius = 0.42;
+    const crank = crankThrow({
+      throwRadius,
+      webThick: 0.08,
+      journalR: 0.11,
+      pinR: 0.08,
+      tone: "clayDark",
+    });
+    assertGroupMeshesClean(crank.group, "crankThrow");
+    assertClosedMeshes(crank.group, "crankThrow");
+    assertClayTokensAndEdges(crank.group, "crankThrow");
+
+    const pinMesh = crank.group.getObjectByName("crankThrow_pin") as THREE.Mesh;
+    const counter = crank.group.getObjectByName("crankThrow_counterweight_0") as THREE.Mesh;
+    const counterMate = crank.group.getObjectByName("crankThrow_counterweight_1") as THREE.Mesh;
+    assert.ok(Math.abs(pinMesh.position.y - throwRadius) < 1e-12);
+    assert.ok(counter.position.y < -throwRadius * 0.2, "counterweight must sit opposite the pin");
+    assert.ok(Math.abs(counter.position.z + counterMate.position.z) < 1e-12);
+
+    for (let i = 0; i <= 16; i++) {
+      const theta = (i / 16) * Math.PI * 2 - 0.7;
+      crank.setAngle(theta);
+      crank.group.updateWorldMatrix(true, true);
+      const pin = crank.pinLocal.clone();
+      crank.group.localToWorld(pin);
+      assert.ok(Math.abs(pin.x - throwRadius * Math.sin(theta)) < 1e-8, `pin x at ${theta}`);
+      assert.ok(Math.abs(pin.y - throwRadius * Math.cos(theta)) < 1e-8, `pin y at ${theta}`);
+      assert.ok(Math.abs(pin.z) < 1e-8);
+      assert.ok(Math.abs(Math.hypot(pin.x, pin.y) - throwRadius) < 1e-8);
+    }
+
+    crank.setAngle(0.4);
+    const once = crank.pinLocal.clone();
+    crank.group.updateWorldMatrix(true, true);
+    crank.group.localToWorld(once);
+    crank.setAngle(0.4 + Math.PI * 2);
+    crank.group.updateWorldMatrix(true, true);
+    const wrapped = crank.pinLocal.clone();
+    crank.group.localToWorld(wrapped);
+    assert.ok(once.distanceTo(wrapped) < 1e-8);
+
+    crank.setAngle(Number.NaN);
+    assert.equal(crank.group.rotation.z, 0);
+
+    assert.throws(
+      () => crankThrow({ throwRadius: 0.2, webThick: 0.05, journalR: 0.12, pinR: 0.09 }),
+      RangeError,
+    );
+    assert.throws(
+      () => crankThrow({ throwRadius: 0.4, webThick: 0, journalR: 0.1, pinR: 0.08 }),
+      RangeError,
+    );
+  });
+
+  it("connectingRod places the small end on the wrist pin with no gap across a revolution", () => {
+    const r = 0.42;
+    const l = 1.62;
+    const crank = crankThrow({ throwRadius: r, webThick: 0.07, journalR: 0.1, pinR: 0.075 });
+    const rod = connectingRod({ length: l, bigEndR: 0.15, smallEndR: 0.09, tone: "clayMid" });
+    assertGroupMeshesClean(rod.group, "connectingRod");
+    assertClosedMeshes(rod.group, "connectingRod");
+    assertClayTokensAndEdges(rod.group, "connectingRod");
+    assert.equal(rod.length, l);
+
+    const root = new THREE.Group();
+    root.position.set(1.25, -0.35, 0.2);
+    root.add(crank.group, rod.group);
+
+    for (let i = 0; i < 24; i++) {
+      const theta = (i / 24) * Math.PI * 2;
+      const sol = solveCrankSlider(theta, r, l);
+      crank.setAngle(theta);
+      rod.place(sol, 0);
+      root.updateWorldMatrix(true, true);
+
+      const pin = crank.pinLocal.clone();
+      crank.group.localToWorld(pin);
+      root.worldToLocal(pin);
+      const big = new THREE.Vector3();
+      rod.group.localToWorld(big);
+      root.worldToLocal(big);
+      const small = new THREE.Vector3(0, l, 0);
+      rod.group.localToWorld(small);
+      root.worldToLocal(small);
+
+      assert.ok(pin.distanceTo(new THREE.Vector3(sol.crankpin.x, sol.crankpin.y, 0)) < 1e-8);
+      assert.ok(big.distanceTo(pin) < 1e-8, `big end left the crankpin at ${theta}`);
+      assert.ok(
+        small.distanceTo(new THREE.Vector3(sol.wrist.x, sol.wrist.y, 0)) < 1e-8,
+        `wrist drifted by ${small.distanceTo(new THREE.Vector3(sol.wrist.x, sol.wrist.y, 0))} at ${theta}`,
+      );
+      assert.ok(Math.abs(small.distanceTo(big) - l) < 1e-8);
+    }
+
+    const other = solveCrankSlider(0.2, r, l + 0.4);
+    assert.throws(() => rod.place(other), RangeError);
+    assert.throws(
+      () => connectingRod({ length: 0.2, bigEndR: 0.15, smallEndR: 0.1 }),
+      RangeError,
+    );
+    assert.throws(
+      () => connectingRod({ length: -1, bigEndR: 0.1, smallEndR: 0.08 }),
+      RangeError,
+    );
+  });
+
+  it("poppetValve lifts toward the chamber and compresses the return spring", () => {
+    const valve = poppetValve({ stemR: 0.04, headR: 0.16, length: 1.1, tone: "clayDark" });
+    assertGroupMeshesClean(valve.group, "poppetValve");
+    assertClosedMeshes(valve.group, "poppetValve");
+    assertClayTokensAndEdges(valve.group, "poppetValve");
+
+    const moving = valve.group.userData.movingGroup as THREE.Group;
+    const springObj = valve.group.userData.springGroup as THREE.Group;
+    const springRest = valve.group.userData.springRest as number;
+    const maxLift = valve.group.userData.maxLift as number;
+    assert.equal(moving.position.y, 0);
+    assert.ok(Math.abs(springObj.scale.y - 1) < 1e-9);
+    assert.ok(valve.group.getObjectByName("poppetValve_head"));
+    assert.ok(valve.group.getObjectByName("poppetValve_spring"));
+
+    valve.setLift(0.18);
+    assert.ok(Math.abs(moving.position.y - -0.18) < 1e-9);
+    assert.ok(Math.abs(springObj.scale.y - (springRest - 0.18) / springRest) < 1e-9);
+    assert.ok(springObj.scale.y < 0.9 && springObj.scale.y > 0.2);
+
+    valve.setLift(0);
+    assert.equal(moving.position.y, 0);
+    assert.ok(Math.abs(springObj.scale.y - 1) < 1e-9);
+
+    valve.setLift(-0.4);
+    assert.equal(moving.position.y, 0);
+    valve.setLift(10);
+    assert.ok(Math.abs(moving.position.y - -maxLift) < 1e-9);
+    assert.ok(springObj.scale.y > 0.2 && springObj.scale.y < 0.4);
+    valve.setLift(Number.NaN);
+    assert.equal(moving.position.y, 0);
+
+    assert.throws(() => poppetValve({ stemR: 0.1, headR: 0.15, length: 1 }), RangeError);
+    assert.throws(() => poppetValve({ stemR: 0.04, headR: 0.16, length: 0.1 }), RangeError);
+  });
+
+  it("sparkPlug keeps clay on the shell and pulses only the ember gap", () => {
+    const plug = sparkPlug({ length: 0.92, r: 0.12, tone: "graphite" });
+    assertGroupMeshesClean(plug.group, "sparkPlug");
+    assertClosedMeshes(plug.group, "sparkPlug");
+    assertClayTokensAndEdges(plug.group, "sparkPlug");
+
+    const flash = plug.group.getObjectByName("sparkPlug_flash") as THREE.Mesh;
+    const mat = flash.material as THREE.MeshStandardMaterial;
+    const insulator = plug.group.getObjectByName("sparkPlug_insulator") as THREE.Mesh;
+    const insulatorMat = insulator.material as THREE.MeshStandardMaterial;
+    assert.equal(insulatorMat.color.getHex(), MONOCHROME_TOKENS.clayLight);
+    assert.equal(flash.userData.isSpark, true);
+    assert.ok(plug.group.getObjectByName("sparkPlug_groundStrap"));
+    assert.ok(plug.group.getObjectByName("sparkPlug_centerElectrode"));
+
+    plug.sparkFlash(0);
+    assert.equal(mat.userData.sparkIntensity, 0);
+    assert.equal(mat.emissiveIntensity, 0);
+    assert.equal(mat.opacity, 0);
+    assert.equal(flash.visible, false);
+
+    plug.sparkFlash(1);
+    assert.equal(mat.userData.sparkIntensity, 1);
+    assert.equal(mat.emissiveIntensity, 2.4);
+    assert.equal(mat.opacity, 1);
+    assert.equal(flash.visible, true);
+    assert.equal(mat.emissive.getHex(), ACCENT_TOKENS.ember);
+
+    plug.sparkFlash(2);
+    assert.equal(mat.userData.sparkIntensity, 1);
+    plug.sparkFlash(-0.4);
+    assert.equal(mat.userData.sparkIntensity, 0);
+    plug.sparkFlash(Number.NaN);
+    assert.equal(mat.userData.sparkIntensity, 0);
+
+    assert.throws(() => sparkPlug({ length: 0.2, r: 0.12 }), RangeError);
+    assert.throws(() => sparkPlug({ length: 0.9, r: 0 }), RangeError);
   });
 });

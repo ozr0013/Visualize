@@ -3721,6 +3721,731 @@ export function gasVolume(opts: GasVolumeOptions): GasVolumeHandle {
 }
 
 /* -------------------------------------------------------------------------- */
+/*  Reciprocating primitives                                                  */
+/* -------------------------------------------------------------------------- */
+
+function requirePositive(fn: string, value: number, label: string): number {
+  if (!Number.isFinite(value) || !(value > 0)) {
+    throw new RangeError(`${fn}: ${label} must be a finite number greater than 0`);
+  }
+  return value;
+}
+
+function contrastTone(tone: MonochromeKey): MonochromeKey {
+  return tone === "graphite" || tone === "clayDark" ? "clayMid" : "graphite";
+}
+
+function claySolid(
+  name: string,
+  geometry: THREE.BufferGeometry,
+  tone: MonochromeKey,
+  finish: { roughness?: number; metalness?: number; threshold?: number } = {},
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(
+    geometry,
+    createClayMaterial(tone, {
+      roughness: finish.roughness,
+      metalness: finish.metalness,
+    }),
+  );
+  mesh.name = name;
+  configureSolidMesh(mesh, finish.threshold ?? 22);
+  return mesh;
+}
+
+function cylinderAlong(
+  axis: "x" | "y" | "z",
+  radiusTop: number,
+  radiusBottom: number,
+  height: number,
+  segments = 28,
+): THREE.CylinderGeometry {
+  const geo = new THREE.CylinderGeometry(
+    Math.max(1e-4, radiusTop),
+    Math.max(1e-4, radiusBottom),
+    Math.max(1e-4, height),
+    segments,
+  );
+  if (axis === "x") geo.rotateZ(Math.PI / 2);
+  else if (axis === "z") geo.rotateX(Math.PI / 2);
+  return geo;
+}
+
+/**
+ * Planar slider-crank in the XY plane. `theta` is radians from top dead center
+ * (the same zero as `crankThrow.setAngle`): the shaft points along Z, the
+ * cylinder along +Y.
+ *
+ *   crankpin = (r sin theta, r cos theta)
+ *   wrist    = (0, r cos theta + sqrt(l² − r² sin² theta))
+ *   rodAngle = atan2(r sin theta, sqrt(l² − r² sin² theta))
+ *
+ * `rodAngle` is the Z rotation that aims a rod's local +Y from the crankpin
+ * onto the wrist pin, so the two joints stay one rod-length apart.
+ */
+export interface CrankSliderPoint {
+  x: number;
+  y: number;
+}
+
+export interface CrankSliderSolution {
+  theta: number;
+  r: number;
+  l: number;
+  crankpin: CrankSliderPoint;
+  wrist: CrankSliderPoint;
+  rodAngle: number;
+}
+
+export function solveCrankSlider(theta: number, r: number, l: number): CrankSliderSolution {
+  if (!Number.isFinite(theta) || !Number.isFinite(r) || !Number.isFinite(l)) {
+    throw new RangeError("solveCrankSlider: theta, r, and l must be finite numbers");
+  }
+  if (!(r > 0) || !(l > 0)) {
+    throw new RangeError("solveCrankSlider: crank throw r and rod length l must be greater than 0");
+  }
+  if (l <= r) {
+    throw new RangeError(
+      `solveCrankSlider: rod length l (${l}) must be greater than crank throw r (${r}) so the wrist pin stays on the cylinder axis`,
+    );
+  }
+
+  const pinX = r * Math.sin(theta);
+  const pinY = r * Math.cos(theta);
+  const lateral = r * Math.sin(theta);
+  const along = Math.sqrt(l * l - lateral * lateral);
+  const wristY = pinY + along;
+  const rodAngle = Math.atan2(pinX, along);
+
+  return {
+    theta,
+    r,
+    l,
+    crankpin: { x: pinX, y: pinY },
+    wrist: { x: 0, y: wristY },
+    rodAngle,
+  };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Primitive 17: crankThrow                                                  */
+/* -------------------------------------------------------------------------- */
+
+export interface CrankThrowOptions {
+  throwRadius: number;
+  webThick: number;
+  journalR: number;
+  pinR: number;
+  tone?: MonochromeKey;
+}
+
+export interface CrankThrowHandle {
+  group: THREE.Group;
+  /** Crankpin center in the throw's local frame. At theta = 0 it lies on +Y. */
+  pinLocal: THREE.Vector3;
+  /**
+   * Spin the throw about its shaft (local Z). `theta` matches `solveCrankSlider`:
+   * 0 is top dead center, and increasing theta carries the pin toward +X.
+   */
+  setAngle(theta: number): void;
+}
+
+/**
+ * Balanced single-throw crank: main journal on Z, two cheeks with the
+ * counterweight opposite the crankpin, and a crankpin the rod can wrap.
+ * `setAngle` orbits the pin on a circle of `throwRadius` with no extra translation.
+ */
+export function crankThrow(opts: CrankThrowOptions): CrankThrowHandle {
+  const throwRadius = requirePositive("crankThrow", opts.throwRadius, "throwRadius");
+  const webThick = requirePositive("crankThrow", opts.webThick, "webThick");
+  const journalR = requirePositive("crankThrow", opts.journalR, "journalR");
+  const pinR = requirePositive("crankThrow", opts.pinR, "pinR");
+  if (throwRadius <= journalR + pinR) {
+    throw new RangeError(
+      `crankThrow: throwRadius (${throwRadius}) must be greater than journalR + pinR (${journalR + pinR}) so the crankpin clears the main journal`,
+    );
+  }
+
+  const tone = opts.tone ?? "clayDark";
+  const metal = contrastTone(tone);
+  const group = new THREE.Group();
+  group.name = "crankThrow";
+
+  const pinSpan = Math.max(pinR * 2.5, webThick * 1.45);
+  const webZ = pinSpan / 2 + webThick / 2;
+  const journalStick = Math.max(journalR * 1.25, webThick);
+  const journalLen = pinSpan + webThick * 2 + journalStick * 2;
+  const counterR = throwRadius * 0.56;
+  const counterCenterY = -throwRadius * 0.38;
+  const armBottom = -throwRadius * 0.78;
+  const armHeight = throwRadius - armBottom;
+  const armCenterY = (throwRadius + armBottom) / 2;
+  const armWidth = Math.max(journalR * 2.15, pinR * 2.35, counterR * 0.7);
+
+  group.add(
+    claySolid(
+      "crankThrow_journal",
+      cylinderAlong("z", journalR, journalR, journalLen, 32),
+      tone,
+      { roughness: 0.42, metalness: 0.34 },
+    ),
+  );
+
+  const webGeo = new THREE.BoxGeometry(armWidth, armHeight, webThick);
+  const counterGeo = cylinderAlong("z", counterR, counterR, webThick * 1.04, 32);
+
+  for (const [idx, zSign] of [
+    [0, -1],
+    [1, 1],
+  ] as const) {
+    const z = zSign * webZ;
+    const web = claySolid(`crankThrow_web_${idx}`, webGeo, tone, { roughness: 0.5, metalness: 0.28 });
+    web.position.set(0, armCenterY, z);
+    group.add(web);
+
+    const counter = claySolid(`crankThrow_counterweight_${idx}`, counterGeo, metal, {
+      roughness: 0.46,
+      metalness: 0.3,
+    });
+    counter.position.set(0, counterCenterY, z);
+    group.add(counter);
+  }
+
+  const pin = claySolid(
+    "crankThrow_pin",
+    cylinderAlong("z", pinR, pinR, pinSpan + webThick * 0.85, 28),
+    metal,
+    { roughness: 0.38, metalness: 0.4 },
+  );
+  pin.position.set(0, throwRadius, 0);
+  group.add(pin);
+
+  const pinLocal = new THREE.Vector3(0, throwRadius, 0);
+  const setAngle = (theta: number): void => {
+    const t = Number.isFinite(theta) ? theta : 0;
+    group.rotation.z = -t || 0;
+    group.userData.angle = t || 0;
+  };
+  setAngle(0);
+
+  group.userData.pinLocal = pinLocal;
+  group.userData.shaftAxis = "z";
+  group.userData.setAngle = setAngle;
+  return { group, pinLocal, setAngle };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Primitive 18: connectingRod                                               */
+/* -------------------------------------------------------------------------- */
+
+export interface ConnectingRodOptions {
+  length: number;
+  bigEndR: number;
+  smallEndR: number;
+  tone?: MonochromeKey;
+}
+
+export interface ConnectingRodHandle {
+  group: THREE.Group;
+  /** Center distance this rod was built at. `place` requires `solution.l` to match. */
+  length: number;
+  /**
+   * Seat the big end on the crankpin and aim the small end at the wrist pin.
+   * After `place`, the small-end center is `solution.wrist` (plus `z`).
+   */
+  place(solution: CrankSliderSolution, z?: number): void;
+}
+
+/**
+ * Machined I-beam connecting rod. The big-end eye is the local origin and the
+ * small-end eye is at local +Y = `length`. `place(solveCrankSlider(...))` is
+ * the only transform that couples it to a `crankThrow`: a mismatched rod length
+ * throws instead of leaving the wrist pin short of the piston.
+ */
+export function connectingRod(opts: ConnectingRodOptions): ConnectingRodHandle {
+  const length = requirePositive("connectingRod", opts.length, "length");
+  const bigEndR = requirePositive("connectingRod", opts.bigEndR, "bigEndR");
+  const smallEndR = requirePositive("connectingRod", opts.smallEndR, "smallEndR");
+  if (length <= bigEndR + smallEndR) {
+    throw new RangeError(
+      `connectingRod: length (${length}) must be greater than bigEndR + smallEndR (${bigEndR + smallEndR}) so the I-beam fits between the eyes`,
+    );
+  }
+
+  const tone = opts.tone ?? "clayDark";
+  const boreTone = contrastTone(tone);
+  const group = new THREE.Group();
+  group.name = "connectingRod";
+
+  const bigWidth = Math.max(bigEndR * 0.72, smallEndR * 0.8);
+  const smallWidth = Math.max(smallEndR * 0.92, bigWidth * 0.62);
+  const beamDepth = Math.min(bigWidth, smallWidth) * 0.96;
+  const flangeWidth = (bigEndR + smallEndR) * 0.7;
+  const webWidth = flangeWidth * 0.36;
+  const flangeThick = beamDepth * 0.22;
+  const webDepth = beamDepth - flangeThick;
+  const shankStart = bigEndR * 0.78;
+  const shankEnd = length - smallEndR * 0.78;
+  const shankLen = shankEnd - shankStart;
+  if (!(shankLen > Math.min(bigEndR, smallEndR) * 0.2)) {
+    throw new RangeError(
+      `connectingRod: length (${length}) leaves no I-beam between the big-end and small-end eyes`,
+    );
+  }
+  const shankCenter = (shankStart + shankEnd) / 2;
+
+  const bigEnd = claySolid(
+    "connectingRod_bigEnd",
+    cylinderAlong("z", bigEndR, bigEndR, bigWidth, 36),
+    tone,
+    { roughness: 0.46, metalness: 0.32 },
+  );
+  group.add(bigEnd);
+
+  const bigBore = claySolid(
+    "connectingRod_bigEndBore",
+    cylinderAlong("z", bigEndR * 0.58, bigEndR * 0.58, bigWidth * 1.08, 28),
+    boreTone,
+    { roughness: 0.36, metalness: 0.42 },
+  );
+  group.add(bigBore);
+
+  const cap = claySolid(
+    "connectingRod_cap",
+    new THREE.BoxGeometry(bigEndR * 2.05, bigEndR * 0.07, bigWidth * 1.02),
+    boreTone,
+    { roughness: 0.4, metalness: 0.34 },
+  );
+  cap.position.y = bigEndR * 0.02;
+  group.add(cap);
+
+  const boltGeo = cylinderAlong("z", bigEndR * 0.12, bigEndR * 0.12, bigWidth * 0.7, 12);
+  for (const [idx, xSign] of [
+    [0, -1],
+    [1, 1],
+  ] as const) {
+    const bolt = claySolid(`connectingRod_bolt_${idx}`, boltGeo, boreTone, {
+      roughness: 0.38,
+      metalness: 0.4,
+    });
+    bolt.position.set(xSign * bigEndR * 0.46, bigEndR * 0.38, 0);
+    group.add(bolt);
+  }
+
+  const smallEnd = claySolid(
+    "connectingRod_smallEnd",
+    cylinderAlong("z", smallEndR, smallEndR, smallWidth, 32),
+    tone,
+    { roughness: 0.46, metalness: 0.32 },
+  );
+  smallEnd.position.y = length;
+  group.add(smallEnd);
+
+  const smallBore = claySolid(
+    "connectingRod_smallEndBore",
+    cylinderAlong("z", smallEndR * 0.55, smallEndR * 0.55, smallWidth * 1.08, 24),
+    boreTone,
+    { roughness: 0.36, metalness: 0.42 },
+  );
+  smallBore.position.y = length;
+  group.add(smallBore);
+
+  const web = claySolid(
+    "connectingRod_web",
+    new THREE.BoxGeometry(webWidth, shankLen, webDepth),
+    tone,
+    { roughness: 0.5, metalness: 0.26 },
+  );
+  web.position.y = shankCenter;
+  group.add(web);
+
+  const flangeGeo = new THREE.BoxGeometry(flangeWidth, shankLen, flangeThick);
+  for (const [idx, zSign] of [
+    [0, -1],
+    [1, 1],
+  ] as const) {
+    const flange = claySolid(`connectingRod_flange_${idx}`, flangeGeo, tone, {
+      roughness: 0.48,
+      metalness: 0.28,
+    });
+    flange.position.set(0, shankCenter, zSign * (beamDepth / 2 - flangeThick / 2));
+    group.add(flange);
+  }
+
+  const place = (solution: CrankSliderSolution, z = 0): void => {
+    const solved = solution?.l;
+    if (!Number.isFinite(solved) || Math.abs(solved - length) > 1e-6) {
+      throw new RangeError(
+        `connectingRod.place: solver rod length ${String(solved)} does not match this rod (${length})`,
+      );
+    }
+    if (
+      !Number.isFinite(solution.crankpin?.x) ||
+      !Number.isFinite(solution.crankpin?.y) ||
+      !Number.isFinite(solution.rodAngle)
+    ) {
+      throw new RangeError("connectingRod.place: solution crankpin and rodAngle must be finite");
+    }
+    group.position.set(solution.crankpin.x, solution.crankpin.y, Number.isFinite(z) ? z : 0);
+    group.rotation.set(0, 0, solution.rodAngle);
+    group.userData.rodAngle = solution.rodAngle;
+  };
+
+  group.userData.length = length;
+  group.userData.place = place;
+  return { group, length, place };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Primitive 19: poppetValve                                                 */
+/* -------------------------------------------------------------------------- */
+
+export interface PoppetValveOptions {
+  stemR: number;
+  headR: number;
+  length: number;
+  tone?: MonochromeKey;
+}
+
+export interface PoppetValveHandle {
+  group: THREE.Group;
+  /**
+   * Open the valve by `mm` scene units. Positive lift moves the head toward
+   * the combustion chamber (local −Y) and shortens the return spring by the
+   * same distance. The name is the call-site word; the value uses the same
+   * units as `length`.
+   */
+  setLift(mm: number): void;
+}
+
+/**
+ * Intake or exhaust poppet: tulip head, stem, guide, retainer, and coaxial
+ * return spring. Closed, the face sits on y = 0 and the stem runs to +Y.
+ */
+export function poppetValve(opts: PoppetValveOptions): PoppetValveHandle {
+  const stemR = requirePositive("poppetValve", opts.stemR, "stemR");
+  const headR = requirePositive("poppetValve", opts.headR, "headR");
+  const length = requirePositive("poppetValve", opts.length, "length");
+  if (headR <= stemR * 2.2) {
+    throw new RangeError(
+      `poppetValve: headR (${headR}) must be greater than 2.2 × stemR (${stemR}) so the tulip seats past the stem`,
+    );
+  }
+  if (length <= headR) {
+    throw new RangeError(
+      `poppetValve: length (${length}) must be greater than headR (${headR}) so the stem clears the head`,
+    );
+  }
+
+  const tone = opts.tone ?? "clayDark";
+  const hardware = contrastTone(tone);
+  const group = new THREE.Group();
+  group.name = "poppetValve";
+
+  const headThick = Math.min(length * 0.16, Math.max(headR * 0.24, stemR * 1.8));
+  const stemBottom = headThick * 0.42;
+  const stemTop = length;
+  const stemLen = stemTop - stemBottom;
+  const stemCenter = (stemBottom + stemTop) / 2;
+  const retainerThick = Math.max(stemR * 0.85, length * 0.02);
+  const retainerCenter = stemTop - retainerThick * 1.15;
+  const seatThick = retainerThick;
+  const seatCenter = stemBottom + stemLen * 0.46;
+  const seatTop = seatCenter + seatThick / 2;
+  const retainerBottom = retainerCenter - retainerThick / 2;
+  const springRest = retainerBottom - seatTop;
+  if (!(springRest > length * 0.12)) {
+    throw new RangeError(
+      `poppetValve: length (${length}) is too short for a return spring between the seat and the retainer`,
+    );
+  }
+  const maxLift = springRest * 0.72;
+
+  const moving = new THREE.Group();
+  moving.name = "poppetValve_moving";
+  group.add(moving);
+
+  const head = claySolid(
+    "poppetValve_head",
+    cylinderAlong("y", headR * 0.46, headR, headThick, 36),
+    tone,
+    { roughness: 0.48, metalness: 0.3 },
+  );
+  head.position.y = headThick / 2;
+  moving.add(head);
+
+  const face = claySolid(
+    "poppetValve_face",
+    cylinderAlong("y", headR * 1.02, headR * 1.02, Math.max(headThick * 0.12, stemR * 0.35), 36),
+    hardware,
+    { roughness: 0.4, metalness: 0.34 },
+  );
+  face.position.y = headThick * 0.08;
+  moving.add(face);
+
+  const stem = claySolid(
+    "poppetValve_stem",
+    cylinderAlong("y", stemR, stemR, stemLen, 24),
+    tone,
+    { roughness: 0.4, metalness: 0.36 },
+  );
+  stem.position.y = stemCenter;
+  moving.add(stem);
+
+  const retainer = claySolid(
+    "poppetValve_retainer",
+    cylinderAlong("y", stemR * 1.85, stemR * 1.85, retainerThick, 24),
+    hardware,
+    { roughness: 0.38, metalness: 0.4 },
+  );
+  retainer.position.y = retainerCenter;
+  moving.add(retainer);
+
+  const guideLen = Math.min(stemLen * 0.2, Math.max(stemR * 2.8, length * 0.08));
+  const guide = claySolid(
+    "poppetValve_guide",
+    cylinderAlong("y", stemR * 1.7, stemR * 1.7, guideLen, 24),
+    hardware,
+    { roughness: 0.44, metalness: 0.32 },
+  );
+  guide.position.y = stemBottom + guideLen * 0.65;
+  group.add(guide);
+
+  const seat = claySolid(
+    "poppetValve_springSeat",
+    cylinderAlong("y", stemR * 2.35, stemR * 2.35, seatThick, 24),
+    hardware,
+    { roughness: 0.42, metalness: 0.34 },
+  );
+  seat.position.y = seatCenter;
+  group.add(seat);
+
+  const springR = Math.max(stemR * 2.35 * 1.18, stemR * 3.2);
+  const springObj = spring({
+    r: springR,
+    length: springRest,
+    turns: 6,
+    wireR: Math.max(stemR * 0.28, Math.min(springR * 0.16, springRest / 28)),
+    axis: "y",
+    tone: "graphite",
+  });
+  springObj.name = "poppetValve_spring";
+  group.add(springObj);
+
+  const setLift = (mm: number): void => {
+    const raw = Number.isFinite(mm) ? mm : 0;
+    const lift = Math.max(0, Math.min(maxLift, raw));
+    moving.position.y = -lift || 0;
+    const nextLen = springRest - lift;
+    springObj.scale.y = nextLen / springRest;
+    springObj.position.y = seatTop + nextLen * 0.5;
+    group.userData.lift = lift;
+  };
+  setLift(0);
+
+  group.userData.movingGroup = moving;
+  group.userData.springGroup = springObj;
+  group.userData.springRest = springRest;
+  group.userData.maxLift = maxLift;
+  group.userData.setLift = setLift;
+  return { group, setLift };
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Primitive 20: sparkPlug                                                   */
+/* -------------------------------------------------------------------------- */
+
+export interface SparkPlugOptions {
+  length: number;
+  r: number;
+  tone?: MonochromeKey;
+}
+
+export interface SparkPlugHandle {
+  group: THREE.Group;
+  /**
+   * Set the gap pulse from 0 (dark) to 1 (full ember). Drive it from the
+   * scene model. The shell, ceramic, and electrodes stay on clay tokens.
+   */
+  sparkFlash(intensity: number): void;
+}
+
+/**
+ * Spark plug along +Y: threaded shell and hex at the firing end, ribbed
+ * ceramic insulator, terminal, center electrode, and a ground strap with an
+ * emissive gap. `sparkFlash` only changes that gap.
+ */
+export function sparkPlug(opts: SparkPlugOptions): SparkPlugHandle {
+  const length = requirePositive("sparkPlug", opts.length, "length");
+  const r = requirePositive("sparkPlug", opts.r, "r");
+  if (length <= r * 2.4) {
+    throw new RangeError(
+      `sparkPlug: length (${length}) must be greater than 2.4 × r (${r}) so the shell, insulator, and gap fit`,
+    );
+  }
+
+  const tone = opts.tone ?? "graphite";
+  const group = new THREE.Group();
+  group.name = "sparkPlug";
+
+  const reach = length * 0.14;
+  const threadH = length * 0.17;
+  const hexH = length * 0.12;
+  const terminalH = length * 0.08;
+  const threadR = r * 0.74;
+  const threadBottom = reach;
+  const hexBottom = threadBottom + threadH;
+  const insulatorBottom = hexBottom - hexH * 0.22;
+  const insulatorTop = length - terminalH;
+  const insulatorH = insulatorTop - insulatorBottom;
+  const insulatorCenter = (insulatorBottom + insulatorTop) / 2;
+  const electrodeR = Math.max(r * 0.11, length * 0.012);
+  const strapT = electrodeR * 1.55;
+  const gapClear = Math.max(electrodeR * 0.85, length * 0.02);
+
+  const thread = claySolid(
+    "sparkPlug_thread",
+    cylinderAlong("y", threadR, threadR, threadH, 32),
+    tone,
+    { roughness: 0.42, metalness: 0.38 },
+  );
+  thread.position.y = threadBottom + threadH / 2;
+  group.add(thread);
+
+  const crestGeo = cylinderAlong("y", threadR * 1.07, threadR * 1.07, threadH * 0.08, 32);
+  for (const [idx, frac] of [
+    [0, 0.28],
+    [1, 0.62],
+  ] as const) {
+    const crest = claySolid(`sparkPlug_crest_${idx}`, crestGeo, tone, {
+      roughness: 0.4,
+      metalness: 0.4,
+    });
+    crest.position.y = threadBottom + threadH * frac;
+    group.add(crest);
+  }
+
+  const hex = claySolid(
+    "sparkPlug_hex",
+    cylinderAlong("y", r, r, hexH, 6),
+    tone,
+    { roughness: 0.4, metalness: 0.36, threshold: 18 },
+  );
+  hex.position.y = hexBottom + hexH / 2;
+  group.add(hex);
+
+  const insulatorLowerR = r * 0.6;
+  const insulatorUpperR = r * 0.34;
+  const insulator = claySolid(
+    "sparkPlug_insulator",
+    cylinderAlong("y", insulatorUpperR, insulatorLowerR, insulatorH, 32),
+    "clayLight",
+    { roughness: 0.62, metalness: 0.04 },
+  );
+  insulator.position.y = insulatorCenter;
+  group.add(insulator);
+
+  const ribGeo = cylinderAlong("y", 1, 1, Math.max(insulatorH * 0.035, r * 0.06), 28);
+  for (const [idx, frac] of [
+    [0, 0.32],
+    [1, 0.58],
+  ] as const) {
+    const localR = insulatorLowerR + (insulatorUpperR - insulatorLowerR) * frac;
+    const rib = claySolid(`sparkPlug_rib_${idx}`, ribGeo, "clayMid", {
+      roughness: 0.58,
+      metalness: 0.05,
+    });
+    rib.scale.set(localR * 1.08, 1, localR * 1.08);
+    rib.position.y = insulatorBottom + insulatorH * frac;
+    group.add(rib);
+  }
+
+  const terminal = claySolid(
+    "sparkPlug_terminal",
+    cylinderAlong("y", r * 0.2, r * 0.16, terminalH, 16),
+    tone,
+    { roughness: 0.38, metalness: 0.42 },
+  );
+  terminal.position.y = insulatorTop + terminalH / 2;
+  group.add(terminal);
+
+  const elecBottom = Math.min(length * 0.012, reach * 0.2);
+  const elecTop = threadBottom + threadH * 0.45;
+  const electrode = claySolid(
+    "sparkPlug_centerElectrode",
+    cylinderAlong("y", electrodeR, electrodeR, elecTop - elecBottom, 16),
+    tone,
+    { roughness: 0.34, metalness: 0.46 },
+  );
+  electrode.position.y = (elecBottom + elecTop) / 2;
+  group.add(electrode);
+
+  const strapX = threadR - strapT * 0.15;
+  const strapBottom = elecBottom + gapClear + strapT / 2;
+  const strapTop = Math.max(strapBottom + strapT, threadBottom + threadH * 0.22);
+  const groundLeg = claySolid(
+    "sparkPlug_groundLeg",
+    new THREE.BoxGeometry(strapT, strapTop - strapBottom, strapT),
+    tone,
+    { roughness: 0.38, metalness: 0.42 },
+  );
+  groundLeg.position.set(strapX, (strapBottom + strapTop) / 2, 0);
+  group.add(groundLeg);
+
+  const strapInnerX = -electrodeR * 0.35;
+  const horizLen = strapX - strapInnerX;
+  const groundStrap = claySolid(
+    "sparkPlug_groundStrap",
+    new THREE.BoxGeometry(horizLen, strapT, strapT),
+    tone,
+    { roughness: 0.38, metalness: 0.42 },
+  );
+  groundStrap.position.set((strapX + strapInnerX) / 2, strapBottom, 0);
+  group.add(groundStrap);
+
+  const flashR = Math.max(0.004, electrodeR * 0.45);
+  const flashH = Math.max(0.006, gapClear * 0.72);
+  const flashGeo = cylinderAlong("y", flashR, flashR, flashH, 12);
+  const flashMat = new THREE.MeshStandardMaterial({
+    color: ACCENT_TOKENS.ember,
+    emissive: ACCENT_TOKENS.ember,
+    emissiveIntensity: 0,
+    roughness: 0.22,
+    metalness: 0.04,
+    transparent: true,
+    opacity: 0,
+    depthWrite: false,
+  });
+  flashMat.userData.isSpark = true;
+  flashMat.userData.sparkIntensity = 0;
+  flashMat.userData.baseOpacity = 1;
+  flashMat.userData.baseTransparent = true;
+  flashMat.userData.baseColorHex = ACCENT_TOKENS.ember;
+
+  const flash = new THREE.Mesh(flashGeo, flashMat);
+  flash.name = "sparkPlug_flash";
+  flash.userData.isSpark = true;
+  flash.position.y = elecBottom + flashH / 2 + (strapBottom - strapT / 2 - elecBottom - flashH) * 0.5;
+  flash.renderOrder = 6;
+  group.add(flash);
+
+  const sparkFlash = (intensity: number): void => {
+    const pulse = Number.isFinite(intensity) ? Math.max(0, Math.min(1, intensity)) : 0;
+    flashMat.userData.sparkIntensity = pulse;
+    flashMat.emissiveIntensity = 2.4 * pulse;
+    flashMat.opacity = pulse;
+    flash.visible = pulse > 0.001;
+    group.userData.sparkIntensity = pulse;
+  };
+  sparkFlash(0);
+
+  group.userData.flashMesh = flash;
+  group.userData.sparkMaterial = flashMat;
+  group.userData.sparkFlash = sparkFlash;
+  return { group, sparkFlash };
+}
+
+/* -------------------------------------------------------------------------- */
 /*  createStudioStage — Orthographic Museum Studio & Director Bridge          */
 /* -------------------------------------------------------------------------- */
 
@@ -3846,6 +4571,7 @@ interface MaterialEntry {
   isLiquid: boolean;
   isGas: boolean;
   isMistCone: boolean;
+  isSpark: boolean;
 }
 
 interface EdgeEntry {
@@ -4169,6 +4895,9 @@ export function createStudioStage(
                   child.userData.isMistCone ||
                   targetMat.userData.isMistCone,
               ),
+              isSpark: Boolean(
+                child.userData.isSpark || targetMat.userData.isSpark,
+              ),
             });
           }
           return targetMat;
@@ -4388,6 +5117,17 @@ export function createStudioStage(
       // Update structural clay & accent materials
       accentColor.setHex(part.targetAccentHex);
       for (const m of part.materials) {
+        if (m.isSpark) {
+          const raw = m.material.userData.sparkIntensity;
+          const pulse = Number.isFinite(raw)
+            ? Math.max(0, Math.min(1, raw as number))
+            : 0;
+          const dim = 1 - 0.72 * part.dimWeight;
+          m.material.transparent = true;
+          m.material.opacity = pulse * part.revealAlpha * dim;
+          m.material.emissiveIntensity = 2.4 * pulse * dim;
+          continue;
+        }
         if (m.isFlame) {
           m.material.opacity =
             m.baseOpacity * part.revealAlpha * (1 - 0.65 * part.dimWeight);
