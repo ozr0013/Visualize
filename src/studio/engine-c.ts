@@ -366,6 +366,95 @@ export function logicalToViewport(
   return { x, y, scale, visible };
 }
 
+/** Viewport pixel bounds of the 2D subject: `{ x, y, w, h }`. */
+export interface SubjectBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+/** Same scale the `.ec-world` group uses, so a logical rect lands on the same pixels. */
+export function editorialCameraScale(
+  camera: { zoom: number },
+  viewport: Size2D,
+  logicalSize: Size2D,
+): number {
+  const zoom = Number.isFinite(camera.zoom) && camera.zoom > 0.05 ? camera.zoom : 1;
+  const baseScale = Math.min(
+    Math.max(1, viewport.width) / Math.max(1, logicalSize.width),
+    Math.max(1, viewport.height) / Math.max(1, logicalSize.height),
+  );
+  return baseScale * zoom;
+}
+
+/**
+ * Project a logical rectangle through the editorial camera.
+ * Matches `logicalToViewport` on every corner and the SVG world-group transform.
+ */
+export function projectLogicalRect(
+  rect: { x: number; y: number; w: number; h: number },
+  camera: { x: number; y: number; zoom: number },
+  viewport: Size2D,
+  logicalSize: Size2D,
+): SubjectBounds {
+  const scale = editorialCameraScale(camera, viewport, logicalSize);
+  const tx = Math.max(1, viewport.width) * 0.5 - camera.x * scale;
+  const ty = Math.max(1, viewport.height) * 0.5 - camera.y * scale;
+  return {
+    x: tx + rect.x * scale,
+    y: ty + rect.y * scale,
+    w: Math.max(0, rect.w) * scale,
+    h: Math.max(0, rect.h) * scale,
+  };
+}
+
+export interface SubjectElementLike {
+  style?: { display?: string; visibility?: string; opacity?: string };
+  getAttribute?: (name: string) => string | null;
+  getBoundingClientRect(): { left: number; top: number; width: number; height: number };
+}
+
+/** Hidden, fully faded, or zero-area nodes are not part of the subject. */
+export function isSubjectElementVisible(el: SubjectElementLike): boolean {
+  const style = el.style;
+  if (style?.display === "none" || style?.visibility === "hidden") return false;
+  const attr = el.getAttribute?.("opacity");
+  if (attr != null && attr !== "" && Number(attr) < 0.08) return false;
+  if (style?.opacity != null && style.opacity !== "" && Number(style.opacity) < 0.08) return false;
+  return true;
+}
+
+/**
+ * Union viewport client rects of visible subject elements.
+ * `getSubjectBounds()` passes the live `.ec-strip`, `.ec-track`, and `.ec-stage-node` nodes.
+ */
+export function subjectBoundsFromElements(elements: Iterable<SubjectElementLike>): SubjectBounds | null {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  let any = false;
+  for (const el of elements) {
+    if (!el || !isSubjectElementVisible(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (!(r.width > 0) || !(r.height > 0)) continue;
+    if (!Number.isFinite(r.left) || !Number.isFinite(r.top)) continue;
+    any = true;
+    if (r.left < minX) minX = r.left;
+    if (r.top < minY) minY = r.top;
+    const right = r.left + r.width;
+    const bottom = r.top + r.height;
+    if (right > maxX) maxX = right;
+    if (bottom > maxY) maxY = bottom;
+  }
+  if (!any) return null;
+  const w = maxX - minX;
+  const h = maxY - minY;
+  if (!(w > 0) || !(h > 0)) return null;
+  return { x: minX, y: minY, w, h };
+}
+
 /**
  * Inverse projection from viewport pixel coordinates back to logical diagram coordinates.
  */
@@ -1452,6 +1541,12 @@ export interface EditorialStage {
   projectAnchor(id: string): ProjectedPoint;
   getRegisteredIds(): string[];
   getCameraPresets(): string[];
+  /** Union viewport rect of visible strips, tracks, and stage nodes, or null. */
+  getSubjectBounds(): SubjectBounds | null;
+  getCameraZoom(): number;
+  isCameraSettled(): boolean;
+  /** Snap camera springs to their targets so QA reads the settled frame. */
+  finishCamera(): void;
   render(dt?: number): void;
   destroy(): void;
 }
@@ -2958,6 +3053,29 @@ export function createEditorialStage(
 
   function getCameraPresets(): string[] {
     return Object.keys(presets);
+  }
+
+  function getSubjectBounds(): SubjectBounds | null {
+    const nodes = svg.querySelectorAll(".ec-strip, .ec-track, .ec-stage-node");
+    return subjectBoundsFromElements(nodes as unknown as Iterable<SubjectElementLike>);
+  }
+
+  function getCameraZoom(): number {
+    return camZoom.value;
+  }
+
+  function isCameraSettled(): boolean {
+    return (
+      Math.abs(camX.value - camTarget.x) < 0.35 &&
+      Math.abs(camY.value - camTarget.y) < 0.35 &&
+      Math.abs(camZoom.value - camTarget.zoom) < 0.01
+    );
+  }
+
+  function finishCamera(): void {
+    camX = { value: camTarget.x, velocity: 0 };
+    camY = { value: camTarget.y, velocity: 0 };
+    camZoom = { value: camTarget.zoom, velocity: 0 };
   }
 
   // ---- 2D Canvas Backdrop: Studio Paper / Obsidian Mat + 24px Dot Grid + Packet Trails ----
@@ -4705,6 +4823,10 @@ export function createEditorialStage(
     projectAnchor,
     getRegisteredIds,
     getCameraPresets,
+    getSubjectBounds,
+    getCameraZoom,
+    isCameraSettled,
+    finishCamera,
     render,
     destroy,
   };

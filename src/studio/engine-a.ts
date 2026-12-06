@@ -3795,6 +3795,240 @@ export function projectObjectAnchor(
   return { x, y, visible };
 }
 
+/** Viewport pixel bounds of the solid subject: `{ x, y, w, h }`. */
+export interface SubjectBounds {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+const SUBJECT_EFFECT_FLAGS = [
+  "isBaseMount",
+  "isFlowRibbon",
+  "isMistCone",
+  "isAirVolume",
+  "isJetPlume",
+] as const;
+
+/**
+ * Shadow catchers, ground rings, and distant flow / mist / plume tails are not
+ * the solid the reader is looking at. Including them makes the subject box
+ * bleed into the subtitle bar even when the hardware is clear of it.
+ */
+export function excludeFromSubjectBounds(object: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = object;
+  while (cur) {
+    const name = cur.name || "";
+    if (name === "baseMount" || name.startsWith("baseMount_")) return true;
+    const data = cur.userData;
+    if (data) {
+      for (const key of SUBJECT_EFFECT_FLAGS) {
+        if (data[key]) return true;
+      }
+    }
+    if (cur instanceof THREE.Mesh) {
+      const mats = Array.isArray(cur.material) ? cur.material : [cur.material];
+      if (mats.some((m) => m instanceof THREE.ShadowMaterial)) return true;
+    }
+    cur = cur.parent;
+  }
+  return false;
+}
+
+function isWorldVisible(object: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = object;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
+/**
+ * Union world-axis boxes of visible solid meshes under `root` into `target`.
+ * Skips the floor shadow and flow / mist tails.
+ */
+export function expandSubjectBox(root: THREE.Object3D, target: THREE.Box3): boolean {
+  root.updateWorldMatrix(true, true);
+  let any = false;
+  root.traverse((child) => {
+    if (!(child instanceof THREE.Mesh)) return;
+    if (!isWorldVisible(child)) return;
+    if (excludeFromSubjectBounds(child)) return;
+    const geom = child.geometry;
+    if (!geom) return;
+    if (!geom.boundingBox) geom.computeBoundingBox();
+    const local = geom.boundingBox;
+    if (!local || local.isEmpty()) return;
+    const world = local.clone().applyMatrix4(child.matrixWorld);
+    if (world.isEmpty()) return;
+    target.union(world);
+    any = true;
+  });
+  return any;
+}
+
+/**
+ * Project the 8 corners of a world-space box through `camera` and return the
+ * axis-aligned viewport rectangle that contains them.
+ */
+export function projectBoxToViewport(
+  box: THREE.Box3,
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+): SubjectBounds | null {
+  if (!box || box.isEmpty()) return null;
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  camera.updateMatrixWorld(true);
+  if (
+    camera instanceof THREE.OrthographicCamera ||
+    camera instanceof THREE.PerspectiveCamera
+  ) {
+    camera.updateProjectionMatrix();
+  }
+
+  const { min, max } = box;
+  const corners: Array<[number, number, number]> = [
+    [min.x, min.y, min.z],
+    [min.x, min.y, max.z],
+    [min.x, max.y, min.z],
+    [min.x, max.y, max.z],
+    [max.x, min.y, min.z],
+    [max.x, min.y, max.z],
+    [max.x, max.y, min.z],
+    [max.x, max.y, max.z],
+  ];
+
+  const v = new THREE.Vector3();
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y, z] of corners) {
+    v.set(x, y, z).project(camera);
+    const px = (v.x * 0.5 + 0.5) * w;
+    const py = (-v.y * 0.5 + 0.5) * h;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) return null;
+    if (px < minX) minX = px;
+    if (py < minY) minY = py;
+    if (px > maxX) maxX = px;
+    if (py > maxY) maxY = py;
+  }
+  const bw = maxX - minX;
+  const bh = maxY - minY;
+  if (!(bw > 0) || !(bh > 0)) return null;
+  return { x: minX, y: minY, w: bw, h: bh };
+}
+
+export interface SubjectPartRef {
+  object: THREE.Object3D;
+  revealAlpha?: number;
+}
+
+const _proj = new THREE.Vector3();
+const _nrm = new THREE.Vector3();
+const _view = new THREE.Vector3();
+const _nmat = new THREE.Matrix3();
+
+interface ScreenAcc {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+  any: boolean;
+}
+
+function accumulateProjectedPositions(
+  attr: THREE.BufferAttribute | THREE.InterleavedBufferAttribute,
+  normals: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined,
+  matrixWorld: THREE.Matrix4,
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+  acc: ScreenAcc,
+): void {
+  // Faces pointing away from the camera are the back of a shell. On a cutaway
+  // they can project past the visible outline and into the subtitle.
+  if (normals) _nmat.getNormalMatrix(matrixWorld);
+  camera.getWorldDirection(_view);
+  for (let i = 0; i < attr.count; i++) {
+    if (normals) {
+      _nrm.fromBufferAttribute(normals, i).applyMatrix3(_nmat);
+      if (_nrm.dot(_view) > 0.12) continue;
+    }
+    _proj.fromBufferAttribute(attr, i).applyMatrix4(matrixWorld).project(camera);
+    if (_proj.z < -1 || _proj.z > 1) continue;
+    const px = (_proj.x * 0.5 + 0.5) * width;
+    const py = (-_proj.y * 0.5 + 0.5) * height;
+    if (!Number.isFinite(px) || !Number.isFinite(py)) continue;
+    acc.any = true;
+    if (px < acc.minX) acc.minX = px;
+    if (py < acc.minY) acc.minY = py;
+    if (px > acc.maxX) acc.maxX = px;
+    if (py > acc.maxY) acc.maxY = py;
+  }
+}
+
+/**
+ * Screen box of the visible solid meshes.
+ *
+ * A single world-axis box around a long cutaway, projected from its 8 corners,
+ * includes empty corners that land in the subtitle even when every solid is
+ * clear of it. Projecting the mesh vertices is the box-corner test for a box
+ * (those vertices are the corners) and the real silhouette for a round part.
+ * The floor shadow and flow / mist / plume tails are left out.
+ */
+export function measureSubjectBounds(
+  parts: Iterable<SubjectPartRef>,
+  camera: THREE.Camera,
+  width: number,
+  height: number,
+): SubjectBounds | null {
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  camera.updateMatrixWorld(true);
+  if (
+    camera instanceof THREE.OrthographicCamera ||
+    camera instanceof THREE.PerspectiveCamera
+  ) {
+    camera.updateProjectionMatrix();
+  }
+
+  const acc: ScreenAcc = {
+    minX: Infinity,
+    minY: Infinity,
+    maxX: -Infinity,
+    maxY: -Infinity,
+    any: false,
+  };
+
+  for (const part of parts) {
+    if (!part?.object) continue;
+    if ((part.revealAlpha ?? 1) <= 0.05) continue;
+    if (!isWorldVisible(part.object)) continue;
+    if (excludeFromSubjectBounds(part.object)) continue;
+    part.object.updateWorldMatrix(true, true);
+    part.object.traverse((child) => {
+      if (!(child instanceof THREE.Mesh)) return;
+      if (!isWorldVisible(child)) return;
+      if (excludeFromSubjectBounds(child)) return;
+      const pos = child.geometry?.getAttribute("position");
+      if (!pos) return;
+      const normals = child.geometry?.getAttribute("normal");
+      accumulateProjectedPositions(pos, normals, child.matrixWorld, camera, w, h, acc);
+    });
+  }
+
+  if (!acc.any) return null;
+  const bw = acc.maxX - acc.minX;
+  const bh = acc.maxY - acc.minY;
+  if (!(bw > 0) || !(bh > 0)) return null;
+  return { x: acc.minX, y: acc.minY, w: bw, h: bh };
+}
+
 export interface StudioStage {
   scene: THREE.Scene;
   camera: THREE.OrthographicCamera;
@@ -3817,6 +4051,12 @@ export interface StudioStage {
   getRegisteredIds(): string[];
   getCameraPresets(): string[];
   projectAnchor(id: string): ProjectedAnchor | null;
+  /** Viewport bounds of visible solid parts, or null when nothing solid is shown. */
+  getSubjectBounds(): SubjectBounds | null;
+  getCameraZoom(): number;
+  isCameraSettled(): boolean;
+  /** Jump the director camera lerp to its target so QA reads the settled frame. */
+  finishCamera(): void;
   setTheme(theme: StudioTheme): void;
   render(dt: number): void;
   resize(): void;
@@ -4302,6 +4542,26 @@ export function createStudioStage(
     );
   };
 
+  const getSubjectBounds = (): SubjectBounds | null => {
+    root.updateMatrixWorld(true);
+    const { width, height } = getViewportSize();
+    return measureSubjectBounds(parts.values(), camera, width, height);
+  };
+
+  const getCameraZoom = (): number => camera.zoom;
+
+  const isCameraSettled = (): boolean => cameraTransition === null;
+
+  const finishCamera = (): void => {
+    if (!cameraTransition) return;
+    camera.position.copy(cameraTransition.targetPos);
+    controls.target.copy(cameraTransition.targetLookAt);
+    camera.zoom = cameraTransition.targetZoom;
+    camera.updateProjectionMatrix();
+    cameraTransition = null;
+    controls.update();
+  };
+
   const render = (dt: number): void => {
     const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0.016;
     const ease = 1 - Math.exp(-safeDt * 8.5);
@@ -4503,6 +4763,10 @@ export function createStudioStage(
     getRegisteredIds,
     getCameraPresets,
     projectAnchor,
+    getSubjectBounds,
+    getCameraZoom,
+    isCameraSettled,
+    finishCamera,
     setTheme: applyThemeToScene,
     render,
     resize,

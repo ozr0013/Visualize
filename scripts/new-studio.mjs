@@ -294,6 +294,18 @@ export function mount(canvas, ctx = {}) {
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
     },
+    getSubjectBounds() {
+      return typeof stage.getSubjectBounds === "function" ? stage.getSubjectBounds() : null;
+    },
+    getCameraZoom() {
+      return typeof stage.getCameraZoom === "function" ? stage.getCameraZoom() : 1;
+    },
+    isCameraSettled() {
+      return typeof stage.isCameraSettled === "function" ? stage.isCameraSettled() : true;
+    },
+    finishCamera() {
+      if (typeof stage.finishCamera === "function") stage.finishCamera();
+    },
     update(dt, sim = {}) {
       const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0.016;
       const speed = Number(sim.flowSpeed ?? 1.0);
@@ -382,6 +394,18 @@ export function mount(canvas, ctx = {}) {
     },
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
+    },
+    getSubjectBounds() {
+      return typeof stage.getSubjectBounds === "function" ? stage.getSubjectBounds() : null;
+    },
+    getCameraZoom() {
+      return typeof stage.getCameraZoom === "function" ? stage.getCameraZoom() : 1;
+    },
+    isCameraSettled() {
+      return typeof stage.isCameraSettled === "function" ? stage.isCameraSettled() : true;
+    },
+    finishCamera() {
+      if (typeof stage.finishCamera === "function") stage.finishCamera();
     },
     update(dt, sim = {}) {
       const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0.016;

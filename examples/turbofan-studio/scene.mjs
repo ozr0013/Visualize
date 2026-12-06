@@ -123,13 +123,15 @@ function buildCoreCurves() {
 }
 
 const CAMERA_PRESETS = {
-  hero: { position: [-4.2, 3.35, 10.6], target: [0.05, -0.28, 0], zoom: 1.02 },
-  intake: { position: [-8.6, 2.65, 6.9], target: [-1.35, -0.24, 0], zoom: 1.24 },
+  // Targets sit low enough that the nacelle's facing shell clears the subtitle
+  // bar, the dock, and the challenge card (getSubjectBounds).
+  hero: { position: [-4.2, 3.35, 10.6], target: [0.05, -0.55, 0], zoom: 1.0 },
+  intake: { position: [-8.6, 2.65, 6.9], target: [-1.35, -0.62, 0], zoom: 1.16 },
   bypass_side: { position: [-0.35, 1.95, 11.8], target: [0.15, -0.26, 0], zoom: 1.06 },
-  bypass_cutaway: { position: [-2.4, 4.35, 9.8], target: [0.0, -0.18, 0], zoom: 1.18 },
-  core_burner: { position: [-1.15, 2.75, 9.1], target: [0.35, -0.16, 0], zoom: 1.52 },
+  bypass_cutaway: { position: [-2.4, 4.35, 9.8], target: [0.0, -0.72, 0], zoom: 1.1 },
+  core_burner: { position: [-1.15, 2.75, 9.1], target: [0.35, -0.82, 0], zoom: 1.32 },
   turbine_shaft: { position: [5.4, 3.15, 9.1], target: [0.22, -0.22, 0], zoom: 1.26 },
-  compare: { position: [-4.0, 3.25, 10.8], target: [-0.42, -0.34, 0], zoom: 0.96 },
+  compare: { position: [-4.0, 3.25, 10.8], target: [-1.15, -0.42, 0], zoom: 0.86 },
 };
 
 export function mount(canvas, ctx = {}) {
@@ -478,6 +480,18 @@ export function mount(canvas, ctx = {}) {
     },
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
+    },
+    getSubjectBounds() {
+      return stage.getSubjectBounds();
+    },
+    getCameraZoom() {
+      return stage.getCameraZoom();
+    },
+    isCameraSettled() {
+      return stage.isCameraSettled();
+    },
+    finishCamera() {
+      stage.finishCamera();
     },
     update(dt, sim = {}, params = {}) {
       const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0.016;

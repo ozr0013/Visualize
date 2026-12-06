@@ -790,6 +790,18 @@ export function mount(canvas, ctx = {}) {
     getCalloutPos(targetId) {
       return stage.projectAnchor(targetId);
     },
+    getSubjectBounds() {
+      return stage.getSubjectBounds();
+    },
+    getCameraZoom() {
+      return stage.getCameraZoom();
+    },
+    isCameraSettled() {
+      return stage.isCameraSettled();
+    },
+    finishCamera() {
+      stage.finishCamera();
+    },
     update(dt, sim = {}) {
       const safeDt = Number.isFinite(dt) ? Math.max(0, Math.min(dt, 0.1)) : 0.016;
       const ease = safeDt > 0 ? 1 - Math.exp(-safeDt * 7.0) : 1;

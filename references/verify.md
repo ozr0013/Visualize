@@ -29,7 +29,17 @@ It also writes desktop and phone screenshots in both themes, a sheet of every st
 
 ## Proving the checks work
 
-`pnpm verify:controls` plants 34 faults, such as reversed paint order, a wrong panel value, a hidden mark, a label lying on a part, a stage that shrinks per step, and unfit labels shown. It requires each fault to be caught while two clean fixtures pass. Run it after changing the kit or the checks.
+`pnpm verify:controls` plants the faults in `CONTROLS`, such as reversed paint order, a wrong panel value, a hidden mark, a label lying on a part, a stage that shrinks per step, and unfit labels shown. It requires each fault to be caught while the clean fixtures pass. Run it after changing the kit or the checks.
+
+### Studio subject clearance (`check-studio.mjs`)
+
+The scene.ts checks above do not see a Studio page. `check-studio.mjs` does. Callout chips were already kept off `#sd-subtitle`, `#sd-challenge`, and `.sd-dock`, and a four-stroke cylinder still rendered its solid behind the subtitle bar and the bottom dock. `getSubjectBounds()` is the screen box of the visible solid (Engine A projects the mesh vertices, so a round cutaway is not the empty corners of one world box) or the visible strips, tracks, and stage nodes (Engine C). The check compares that box with the chrome on every step.
+
+| Check | Failure line | Usual fix |
+|---|---|---|
+| subject chrome | `subject overlaps #sd-subtitle by AxBpx (subject x,y wxh; #sd-subtitle x,y wxh)` — the same line for `.sd-dock` and `#sd-challenge` | Pull the camera back, or lower the look-at point, so the solid clears the subtitle bar, the bottom dock, and an open challenge card. A macro closeup (`camera.zoom >= 1.5`, and not a hero, compare, or overview step) may graze by 8px or 4% of the subject height, whichever is larger. Do not hide the solid behind the chrome. |
+
+`test/fixtures/studio-occlusion` is the planted page: the block fills the hero frame. `pnpm verify:controls` lists it as `subject-chrome` and must show it caught. The floor shadow and the mist tail are in the scene so the box is the solid, not the ground or the spray.
 
 `scripts/export-svg.mjs --plant drop-text` must fail the export comparison. `pnpm check:embed` must pass after player or style changes.
 

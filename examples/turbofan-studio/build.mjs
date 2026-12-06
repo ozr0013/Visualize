@@ -83,7 +83,7 @@ const STEPS = [
       "How does a modern jet engine push a huge airliner across the sky? Look inside the cutaway: a giant spinning front fan splits incoming air into two completely different paths around a compact burning core.",
     focus: null,
     reveal: ALL_PARTS,
-    camera: { preset: "hero", zoom: 1.02 },
+    camera: { preset: "hero", zoom: 1.0 },
     sim: { throttlePct: 85 },
     callouts: [
       { target: "fan", label: "Giant front fan" },
@@ -100,7 +100,7 @@ const STEPS = [
     focus: ["fan", "bypass_flow"],
     accents: { fan: "orange", bypass_flow: "cobalt" },
     reveal: ALL_PARTS,
-    camera: { preset: "intake", zoom: 1.24 },
+    camera: { preset: "intake", zoom: 1.16 },
     sim: { throttlePct: 85 },
     callouts: [
       { target: "fan", label: "18 wide-chord blades" },
@@ -134,7 +134,7 @@ const STEPS = [
     focus: ["bypass_flow", "fan", "nacelle"],
     accents: { bypass_flow: "cobalt", fan: "cobalt", nacelle: "cobalt" },
     reveal: ALL_PARTS,
-    camera: { preset: "bypass_cutaway", zoom: 1.18 },
+    camera: { preset: "bypass_cutaway", zoom: 1.1 },
     sim: { throttlePct: 85 },
     callouts: [
       { target: "bypass_flow", label: "80% cool fan thrust" },
@@ -152,7 +152,7 @@ const STEPS = [
     accents: { compressor: "gold", combustor: "ember", core_flow: "ember" },
     // Progressive Reveal: peel back the outer bypass cowling for an unobstructed macro look at the core!
     reveal: CORE_ONLY_PARTS,
-    camera: { preset: "core_burner", zoom: 1.52 },
+    camera: { preset: "core_burner", zoom: 1.32 },
     sim: { throttlePct: 100 },
     callouts: [
       { target: "compressor", label: "30× axial compressor" },
@@ -185,7 +185,7 @@ const STEPS = [
       "Changing the bypass ratio trades quiet fuel savings for raw jet speed. An 8:1 airliner puts 80% of its push into cool bypass air, while a 1:1 fighter puts 65% into its blazing hot core jet. Try it live below.",
     focus: null,
     reveal: ALL_PARTS,
-    camera: { preset: "compare", zoom: 0.96 },
+    camera: { preset: "compare", zoom: 0.86 },
     sim: { throttlePct: 85 },
     callouts: [
       { target: "bypass_flow", label: "Cool bypass stream" },

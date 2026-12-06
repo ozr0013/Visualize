@@ -445,6 +445,51 @@ test("diagnostics() exposes rawCalloutCount, registeredIds, cameraPresets, contr
   assert.equal(diag.stepsMeta[0].cameraPreset, "hero");
   assert.equal(diag.stepsMeta[1].hasTryOut, true);
   assert.equal(diag.stepsMeta[1].tryOutCompiledOk, true);
+  assert.equal(diag.hasSubjectBounds, false);
+  assert.equal(diag.subjectBounds, null);
+  assert.equal(api.state().hasSubjectBounds, false);
+});
+
+test("state() and diagnostics() forward getSubjectBounds, and settleCamera finishes the shot", () => {
+  const spec = sampleSpec();
+  spec.engineBundle = `
+    globalThis.__finished = 0;
+    globalThis.STUDIO_SCENE = {
+      mount() {
+        return {
+          engineKind: "A",
+          getRegisteredIds() { return ["block"]; },
+          getCameraPresets() { return ["hero"]; },
+          update() {},
+          setCamera() {},
+          setFocus() {},
+          setReveal() {},
+          getCalloutPos() { return null; },
+          setTheme() {},
+          resetCamera() {},
+          getSubjectBounds() { return { x: 120, y: 80, w: 640, h: 420 }; },
+          getCameraZoom() { return 1.25; },
+          isCameraSettled() { return false; },
+          finishCamera() { globalThis.__finished += 1; },
+        };
+      },
+    };
+  `;
+  const { api, errors, sandbox } = runRuntime(spec);
+  assert.equal(errors.length, 0);
+  const st = JSON.parse(JSON.stringify(api.state()));
+  assert.equal(st.hasSubjectBounds, true);
+  assert.deepEqual(st.subjectBounds, { x: 120, y: 80, w: 640, h: 420 });
+  assert.equal(st.cameraZoom, 1.25);
+  assert.equal(st.cameraSettled, false);
+  assert.deepEqual(JSON.parse(JSON.stringify(api.diagnostics().subjectBounds)), {
+    x: 120,
+    y: 80,
+    w: 640,
+    h: 420,
+  });
+  api.settleCamera();
+  assert.equal(sandbox.__finished, 1);
 });
 
 test("runtime logs console.error on broken checkSrc, throwing simModel, telemetry, and controller.update (throttled per step)", () => {

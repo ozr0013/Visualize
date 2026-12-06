@@ -7,7 +7,7 @@ Every Studio page follows one deterministic, end-to-end verified pipeline from a
 ## Why This Orchestration Architecture?
 
 1. **1 Focused Builder (Never Split a Compact Scene):** One Builder writes `model.mjs`, `model.test.mjs`, `scene.mjs`, and `build.mjs`. Splitting a ~250-line visual scene across multiple builders causes part-ID mismatches, anchor drift, and `simModel` vs storyboard inconsistencies.
-2. **1 Automated Headless Chrome Gate (`check-studio.mjs --shots`):** Proves offline loading, zero runtime/WebGL errors, valid telemetry, callout budget/bounds, UI clearance via `window.__studio.diagnostics()`, variant separation, theme switching, and captures 4 deterministic PNGs (`step0-light.png`, `step0-dark.png`, `mid-focus.png`, `final-step.png`).
+2. **1 Automated Headless Chrome Gate (`check-studio.mjs --shots`):** Proves offline loading, zero runtime/WebGL errors, valid telemetry, callout budget/bounds, subject clearance from the subtitle bar and bottom dock, UI clearance via `window.__studio.diagnostics()`, variant separation, theme switching, and captures 4 deterministic PNGs (`step0-light.png`, `step0-dark.png`, `mid-focus.png`, `final-step.png`).
 3. **2 Parallel Read-Only Fresh-Context Final Verifiers (`studio-review.mjs`):** The Builder's own eyes are anchored on its own intent. Spawning two **disjoint, fresh-context, read-only** verifiers in parallel catches both subtle domain/physics bugs AND visual framing/aesthetic flaws before Kokoro voice synthesis ever runs.
 
 ---
@@ -73,6 +73,7 @@ node <dir>/build.mjs && node scripts/check-studio.mjs dist/<slug>.html --shots <
 - `window.__studio` + `window.__studio.diagnostics()` sweeps every step, variant, and Light/Dark theme cleanly.
 - Every telemetry KPI, subtitle, and challenge renders concrete values (no `NaN`, `undefined`, or `Infinity`).
 - Every step obeys the **hard ≤ 2 callouts budget** with zero bounding-box overlap and full viewport containment.
+- The solid subject (`getSubjectBounds()`) stays clear of `#sd-subtitle`, `.sd-dock`, and a visible `#sd-challenge`. Hero, compare, and overview steps fail any clear overlap. A macro closeup (`camera.zoom >= 1.5`) may overlap by at most 8px or 4% of the subject height.
 - Captures 4 deterministic inspection PNGs into `<dir>/shots/`:
   - `step0-light.png`
   - `step0-dark.png`
@@ -183,7 +184,7 @@ Confirm before delivering:
 
 | Symptom | Likely Root Cause | One-Step Fix |
 | :--- | :--- | :--- |
-| Subject overlaps bottom subtitle / dock | Camera target too high or `zoom` too tight | Shift camera `target[1]` slightly negative (Engine A) or adjust stage `y` / `zoom` (Engine C) and lower `zoom` by `0.1`. |
+| `subject overlaps #sd-subtitle by AxBpx` (or `.sd-dock` / `#sd-challenge`) | The solid's projected box crosses the subtitle, dock, or challenge card. Camera target too high or `zoom` too tight | Shift camera `target[1]` down (Engine A) or move the stage nodes up / lower `zoom` (Engine C). Hero, compare, and overview have no macro allowance. |
 | Callout chip crosses diagram or collides | Default auto-side placed chip across threads/parts | Set explicit `place: "top" \| "bottom" \| "left" \| "right"` on the callout and move `anchor` to the part's surface/centerline (Engine C: keep max 1 outer-margin callout per step). |
 | 3D orbit hint appears on a 2D Engine C diagram | `hint` omitted in `studioPage()` | Pass `hint: ""` in `studioPage({...})` for every Engine C build. |
 | Stale threads or nodes linger after switching steps in Engine C | Missing pruning call in `update()` | Track `activeIds` each frame and call `stage.removeMissing(activeIds)` before `stage.render(dt)`. |

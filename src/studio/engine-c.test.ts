@@ -10,7 +10,9 @@ import {
   computeLiftArcOffset,
   formatFlowPipeLabel,
   logicalToViewport,
+  projectLogicalRect,
   routeOrthogonal,
+  subjectBoundsFromElements,
   sampleCubicBezier,
   samplePolyline,
   segmentIntersectsRect,
@@ -442,5 +444,79 @@ describe("Engine C — FlowPipe Label Casing, Bidirectional laneOffset & Arrowhe
     const dy = b.y - a.y;
     const dot = (gPos.start.x - a.x) * dx + (gPos.start.y - a.y) * dy;
     assert.ok(Math.abs(dot) < 1e-6, `Expected perpendicular offset, dot=${dot}`);
+  });
+});
+
+describe("Engine C — getSubjectBounds projection", () => {
+  const camera = { x: 500, y: 320, zoom: 1 };
+  const viewport = { width: 1000, height: 640 };
+  const logical = { width: 1000, height: 640 };
+
+  function el(
+    rect: { x: number; y: number; w: number; h: number },
+    opts: { display?: string; opacity?: string; attr?: string } = {},
+  ) {
+    return {
+      style: { display: opts.display ?? "", visibility: "", opacity: opts.opacity ?? "" },
+      getAttribute: (name: string) => (name === "opacity" ? (opts.attr ?? null) : null),
+      getBoundingClientRect: () => ({ left: rect.x, top: rect.y, width: rect.w, height: rect.h }),
+    };
+  }
+
+  it("projects a logical rect with the same camera transform as logicalToViewport", () => {
+    const logicalRect = { x: 200, y: 120, w: 160, h: 80 };
+    const projected = projectLogicalRect(logicalRect, camera, viewport, logical);
+    const origin = logicalToViewport({ x: logicalRect.x, y: logicalRect.y }, camera, viewport, logical);
+    const far = logicalToViewport(
+      { x: logicalRect.x + logicalRect.w, y: logicalRect.y + logicalRect.h },
+      camera,
+      viewport,
+      logical,
+    );
+    assert.ok(Math.abs(projected.x - origin.x) < 1e-6);
+    assert.ok(Math.abs(projected.y - origin.y) < 1e-6);
+    assert.ok(Math.abs(projected.x + projected.w - far.x) < 1e-6);
+    assert.ok(Math.abs(projected.y + projected.h - far.y) < 1e-6);
+    // Camera sits on the logical center at zoom 1 with a matching viewport, so the rect is unchanged.
+    assert.equal(projected.x, 200);
+    assert.equal(projected.y, 120);
+    assert.equal(projected.w, 160);
+    assert.equal(projected.h, 80);
+  });
+
+  it("zooms a logical rect about the camera center", () => {
+    const projected = projectLogicalRect(
+      { x: 400, y: 280, w: 200, h: 80 },
+      { x: 500, y: 320, zoom: 2 },
+      viewport,
+      logical,
+    );
+    // Center of the viewport is (500, 320). The rect's top-left is 100 left and 40 up of the camera.
+    // At zoom 2 that offset doubles: (500 - 200, 320 - 80) = (300, 240), size doubles.
+    assert.ok(Math.abs(projected.x - 300) < 1e-6, `x ${projected.x}`);
+    assert.ok(Math.abs(projected.y - 240) < 1e-6, `y ${projected.y}`);
+    assert.ok(Math.abs(projected.w - 400) < 1e-6, `w ${projected.w}`);
+    assert.ok(Math.abs(projected.h - 160) < 1e-6, `h ${projected.h}`);
+  });
+
+  it("unions visible strip, track, and stage-node client rects and skips faded nodes", () => {
+    const strip = projectLogicalRect({ x: 180, y: 80, w: 120, h: 64 }, camera, viewport, logical);
+    const track = projectLogicalRect({ x: 220, y: 200, w: 280, h: 90 }, camera, viewport, logical);
+    const node = projectLogicalRect({ x: 640, y: 160, w: 96, h: 96 }, camera, viewport, logical);
+    const bounds = subjectBoundsFromElements([
+      el(strip),
+      el(track),
+      el(node),
+      el({ x: 0, y: 500, w: 400, h: 80 }, { display: "none" }),
+      el({ x: 10, y: 10, w: 50, h: 50 }, { attr: "0.02" }),
+      el({ x: 0, y: 0, w: 0, h: 40 }),
+    ]);
+    assert.ok(bounds);
+    assert.equal(bounds.x, Math.min(strip.x, track.x, node.x));
+    assert.equal(bounds.y, Math.min(strip.y, track.y, node.y));
+    assert.equal(bounds.w, Math.max(strip.x + strip.w, track.x + track.w, node.x + node.w) - bounds.x);
+    assert.equal(bounds.h, Math.max(strip.y + strip.h, track.y + track.h, node.y + node.h) - bounds.y);
+    // The hidden strip at y=500 must not pull the union down.
+    assert.ok(bounds.y + bounds.h < 400);
   });
 });
