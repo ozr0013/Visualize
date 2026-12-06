@@ -4,12 +4,23 @@ import {
   ACCENT_TOKENS,
   MONOCHROME_TOKENS,
   THEME_PALETTES,
+  assertLifelineCast,
   buildArcBezier,
   buildRoundedOrthogonalPath,
   computeFlowPipeGeometry,
+  computeLifelineArrow,
+  computeLifelineLayout,
   computeLiftArcOffset,
+  computeWindowBracket,
+  formatBracketLabel,
   formatFlowPipeLabel,
+  formatPulseLabel,
   logicalToViewport,
+  placePulseLabel,
+  stepWindowBracket,
+  stripSlotCoding,
+  stripSlotRun,
+  trackSlotRun,
   routeOrthogonal,
   sampleCubicBezier,
   samplePolyline,
@@ -442,5 +453,250 @@ describe("Engine C — FlowPipe Label Casing, Bidirectional laneOffset & Arrowhe
     const dy = b.y - a.y;
     const dot = (gPos.start.x - a.x) * dx + (gPos.start.y - a.y) * dy;
     assert.ok(Math.abs(dot) < 1e-6, `Expected perpendicular offset, dot=${dot}`);
+  });
+});
+
+describe("Engine C — Strip slot coding (acked, inflight, usable, blocked)", () => {
+  it("gives each protocol state its own quiet dot and border, using existing accents", () => {
+    const acked = stripSlotCoding("acked");
+    const inflight = stripSlotCoding("inflight");
+    const usable = stripSlotCoding("usable");
+    const blocked = stripSlotCoding("blocked");
+
+    assert.equal(acked.dot, "filled");
+    assert.equal(acked.accent, "teal");
+    assert.equal(acked.dim, false);
+
+    assert.equal(inflight.dot, "halo");
+    assert.equal(inflight.accent, "cobalt");
+    assert.ok(inflight.borderWidth > acked.borderWidth);
+
+    assert.equal(usable.dot, "ring");
+    assert.equal(usable.accent, "gold");
+    assert.equal(usable.dim, false);
+
+    assert.equal(blocked.dot, "none");
+    assert.equal(blocked.accent, null);
+    assert.equal(blocked.dim, true);
+
+    const dots = new Set([acked.dot, inflight.dot, usable.dot, blocked.dot]);
+    assert.equal(dots.size, 4);
+  });
+
+  it("lets a caller accent override the state default, except blocked stays quiet", () => {
+    assert.equal(stripSlotCoding("inflight", "ember").accent, "ember");
+    assert.equal(stripSlotCoding("acked", "gold").accent, "gold");
+    assert.equal(stripSlotCoding("blocked", "ember").accent, null);
+    assert.equal(stripSlotCoding("blocked", "ember").dot, "none");
+  });
+
+  it("rejects an unknown slot state", () => {
+    assert.throws(
+      () => stripSlotCoding("lost" as "acked"),
+      (err: unknown) => err instanceof RangeError && /acked, inflight, usable, or blocked/.test((err as Error).message),
+    );
+  });
+});
+
+describe("Engine C — Packet-riding micro-labels", () => {
+  it("preserves caller casing and parks the word off the bead, above horizontal travel", () => {
+    assert.equal(formatPulseLabel("SYN-ACK"), "SYN-ACK");
+    assert.equal(formatPulseLabel("seq=1"), "seq=1");
+    assert.equal(formatPulseLabel(undefined), "");
+
+    const bead = { x: 200, y: 160 };
+    const above = placePulseLabel(bead, 0);
+    const aboveLeft = placePulseLabel(bead, Math.PI);
+    assert.ok(above.y < bead.y);
+    assert.ok(aboveLeft.y < bead.y);
+    assert.ok(Math.hypot(above.x - bead.x, above.y - bead.y) > 10);
+    assert.ok(Math.hypot(aboveLeft.x - bead.x, aboveLeft.y - bead.y) > 10);
+
+    // A pipe label already sitting above the bead pushes the riding word to the other side.
+    const below = placePulseLabel(bead, 0, { x: 216, y: 146 });
+    assert.ok(below.y > bead.y);
+  });
+
+  it("rejects a non-finite bead", () => {
+    assert.throws(() => placePulseLabel({ x: Number.NaN, y: 0 }, 0), RangeError);
+  });
+});
+
+describe("Engine C — Lifeline geometry", () => {
+  it("spaces actors, drops time downward, and keeps successive arrows from crossing", () => {
+    const layout = computeLifelineLayout({ actorCount: 3, height: 300, tickCount: 3 });
+    assert.equal(layout.actorX.length, 3);
+    assert.equal(layout.actorX[0], layout.headW / 2);
+    assert.ok(Math.abs(layout.actorX[1]! - layout.actorX[0]! - layout.pitch) < 1e-6);
+    assert.ok(layout.pitch >= layout.headW);
+    assert.equal(layout.lineTop, layout.headH);
+    assert.equal(layout.lineBottom - layout.lineTop, 300);
+    assert.equal(layout.leaveY.length, 3);
+    for (let i = 0; i < 3; i++) {
+      assert.ok(layout.arriveY[i]! > layout.leaveY[i]!, `tick ${i} must arrive lower than it leaves`);
+      if (i > 0) {
+        assert.ok(layout.leaveY[i]! > layout.arriveY[i - 1]!, `tick ${i} must start after the previous arrow`);
+      }
+    }
+  });
+
+  it("draws a diagonal message with a bead that travels the shaft and a label above it", () => {
+    const layout = computeLifelineLayout({ actorCount: 2, height: 240, tickCount: 1 });
+    const fromX = layout.actorX[0]!;
+    const toX = layout.actorX[1]!;
+    const start = computeLifelineArrow(fromX, toX, layout.leaveY[0]!, layout.arriveY[0]!, 0);
+    const mid = computeLifelineArrow(fromX, toX, layout.leaveY[0]!, layout.arriveY[0]!, 0.5);
+    const end = computeLifelineArrow(fromX, toX, layout.leaveY[0]!, layout.arriveY[0]!, 1);
+
+    assert.equal(start.self, false);
+    assert.ok(start.to.y > start.from.y, "arrow must slope downward with time");
+    assert.ok(Math.abs(start.angle) > 1e-3 && Math.abs(start.angle) < Math.PI - 1e-3);
+    assert.ok(Math.abs(start.bead.x - fromX) < 1e-6 && Math.abs(start.bead.y - layout.leaveY[0]!) < 1e-6);
+    assert.ok(Math.abs(end.bead.x - toX) < 1e-6 && Math.abs(end.bead.y - layout.arriveY[0]!) < 1e-6);
+    assert.ok(Math.abs(mid.bead.x - (fromX + toX) / 2) < 1e-6);
+    assert.ok(mid.labelPos.y < (layout.leaveY[0]! + layout.arriveY[0]!) / 2);
+    assert.ok(start.shaft.startsWith("M ") && start.arrowPath.includes(" L "));
+  });
+
+  it("loops a self-message back into the same lifeline", () => {
+    const arrow = computeLifelineArrow(80, 80, 40, 100, 1);
+    assert.equal(arrow.self, true);
+    assert.ok(Math.abs(arrow.to.x - 80) < 1e-6);
+    assert.ok(Math.abs(arrow.to.y - 100) < 1e-6);
+    assert.ok(Math.abs(Math.abs(arrow.angle) - Math.PI) < 1e-6);
+    assert.ok(arrow.labelPos.x > 80 + 34);
+    const parked = computeLifelineArrow(80, 80, 40, 100, Number.NaN);
+    assert.ok(Math.abs(parked.bead.x - 80) < 1e-6 && Math.abs(parked.bead.y - 40) < 1e-6);
+  });
+
+  it("rejects an empty cast, a duplicated actor, and a tick aimed at nobody", () => {
+    assert.throws(() => computeLifelineLayout({ actorCount: 0, height: 200, tickCount: 1 }), RangeError);
+    assert.throws(() => computeLifelineLayout({ actorCount: 1, height: 0, tickCount: 0 }), RangeError);
+    assert.throws(
+      () => computeLifelineLayout({ actorCount: 2, height: 100, tickCount: 1, headW: 80, pitch: 40 }),
+      RangeError,
+    );
+    assert.throws(() => assertLifelineCast([], []), RangeError);
+    assert.throws(
+      () => assertLifelineCast(
+        [{ id: "client", name: "Client" }, { id: "client", name: "Client again" }],
+        [],
+      ),
+      RangeError,
+    );
+    assert.throws(
+      () => assertLifelineCast(
+        [{ id: "client", name: "Client" }, { id: "server", name: "Server" }],
+        [{ from: "client", to: "proxy" }],
+      ),
+      RangeError,
+    );
+    assert.throws(() => computeLifelineArrow(Number.NaN, 10, 0, 20, 0.5), RangeError);
+  });
+});
+
+describe("Engine C — Sliding-window bracket geometry and spring glide", () => {
+  it("spans inclusive strip slots without covering them, and matches the strip's slot pitch", () => {
+    const run = stripSlotRun({ count: 8 });
+    assert.equal(run.slotW, 72);
+    assert.equal(run.slotH, 46);
+    assert.equal(run.gap, 10);
+    for (let i = 0; i < run.count - 1; i++) {
+      assert.equal(run.left(i) + run.slotW + run.gap, run.left(i + 1));
+      assert.ok(run.rect(i).x + run.rect(i).w <= run.rect(i + 1).x);
+    }
+
+    const span = computeWindowBracket({
+      count: run.count,
+      slotW: run.slotW,
+      slotH: run.slotH,
+      gap: run.gap,
+      startIdx: 2,
+      endIdx: 4,
+    });
+    assert.equal(span.x0, run.left(2));
+    assert.equal(span.x1, run.left(4) + run.slotW);
+    assert.ok(span.barY > run.slotH);
+    assert.equal(span.barY - span.serif, run.slotH + 10);
+    assert.ok(span.labelY > span.barY);
+    assert.ok(span.path.includes(span.x0.toFixed(2)));
+    assert.ok(span.path.includes(span.x1.toFixed(2)));
+
+    const one = computeWindowBracket({
+      count: run.count,
+      slotW: run.slotW,
+      slotH: run.slotH,
+      gap: run.gap,
+      startIdx: 3,
+      endIdx: 3,
+    });
+    assert.equal(one.x1 - one.x0, run.slotW);
+
+    const rail = trackSlotRun({ slots: 4 });
+    assert.equal(rail.count, 4);
+    assert.equal(rail.slotW, 118);
+    assert.equal(rail.gap, 24);
+    assert.equal(formatBracketLabel("cwnd"), "cwnd");
+    assert.equal(formatBracketLabel("in flight"), "in flight");
+  });
+
+  it("rejects a span that is inverted, fractional, or past the last slot", () => {
+    const base = { count: 5, slotW: 72, slotH: 46, gap: 10 };
+    assert.throws(() => computeWindowBracket({ ...base, startIdx: 3, endIdx: 1 }), RangeError);
+    assert.throws(() => computeWindowBracket({ ...base, startIdx: 0, endIdx: 5 }), RangeError);
+    assert.throws(() => computeWindowBracket({ ...base, startIdx: 1.5, endIdx: 2 }), RangeError);
+    assert.throws(() => stripSlotRun({ count: 0 }), RangeError);
+  });
+
+  it("glides forward and backward onto the slot edges without overshoot", () => {
+    const run = stripSlotRun({ count: 8 });
+    const from = computeWindowBracket({
+      count: run.count, slotW: run.slotW, slotH: run.slotH, gap: run.gap, startIdx: 0, endIdx: 1,
+    });
+    const to = computeWindowBracket({
+      count: run.count, slotW: run.slotW, slotH: run.slotH, gap: run.gap, startIdx: 4, endIdx: 6,
+    });
+
+    let state = {
+      left: { value: from.x0, velocity: 0 },
+      right: { value: from.x1, velocity: 0 },
+    };
+    const held = stepWindowBracket(state, { x0: from.x0, x1: from.x1 }, 0);
+    assert.equal(held.left.value, from.x0);
+    assert.equal(held.right.value, from.x1);
+
+    let prevL = state.left.value;
+    let prevR = state.right.value;
+    for (let i = 0; i < 120; i++) {
+      state = stepWindowBracket(state, { x0: to.x0, x1: to.x1 }, 1 / 60);
+      assert.ok(state.left.value >= prevL - 1e-6, `left edge moved backward at frame ${i}`);
+      assert.ok(state.right.value >= prevR - 1e-6, `right edge moved backward at frame ${i}`);
+      assert.ok(state.left.value <= to.x0 + 1e-4);
+      assert.ok(state.right.value <= to.x1 + 1e-4);
+      prevL = state.left.value;
+      prevR = state.right.value;
+    }
+    assert.ok(Math.abs(state.left.value - to.x0) < 0.5);
+    assert.ok(Math.abs(state.right.value - to.x1) < 0.5);
+
+    let backL = state.left.value;
+    let backR = state.right.value;
+    for (let i = 0; i < 120; i++) {
+      state = stepWindowBracket(state, { x0: from.x0, x1: from.x1 }, 1 / 60);
+      assert.ok(state.left.value <= backL + 1e-6);
+      assert.ok(state.right.value <= backR + 1e-6);
+      assert.ok(state.left.value >= from.x0 - 1e-4);
+      assert.ok(state.right.value >= from.x1 - 1e-4);
+      backL = state.left.value;
+      backR = state.right.value;
+    }
+    assert.ok(Math.abs(state.left.value - from.x0) < 0.5);
+    assert.ok(Math.abs(state.right.value - from.x1) < 0.5);
+  });
+
+  it("rejects a non-finite spring target", () => {
+    const state = { left: { value: 0, velocity: 0 }, right: { value: 40, velocity: 0 } };
+    assert.throws(() => stepWindowBracket(state, { x0: Number.NaN, x1: 80 }, 1 / 60), RangeError);
+    assert.throws(() => stepWindowBracket(state, { x0: 0, x1: 80 }, -1), RangeError);
   });
 });

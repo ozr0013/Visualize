@@ -171,19 +171,98 @@ Use Engine C for **every conceptual or abstract topic** (algorithms, data struct
 - **Zero nested dashed SaaS boxes** — group regions with generous negative space and one quiet uppercase mono eyebrow (`HASH MAP`, `RECENCY RAIL`).
 - **Zero top operation banner & zero badge soup** — render pure data tokens (bold key + tiny muted value underneath); let slot position and spring lift-arc motion carry rank & state instead of printing badges.
 - **Single Active Thread** — inactive pointers stay whisper-thin (`12–15%` opacity) smooth cubic Bézier arcs; only the active pointer illuminates with a single animated pulse dot.
-- **Tactile instruments over bare box-and-arrow flowcharts** — do not build an Engine C scene solely out of `stageNode` boxes and `arcLink` trees when the topic has pipelines, queues, token sequences, active worker pools, or message channels. Map sequential stages/keys/tokens/registers to `strip`, active pools/queues/windows/rails to `track`, and directional packet/message lanes to `flowPipe` (with canonical `±laneOffset` for opposite-direction pipes so labels never collide). Keep `stageNode` for discrete endpoints (e.g., Client/Server, Orchestrator/Result), state-machine states, or true tree/graph vertices.
+- **Tactile instruments over bare box-and-arrow flowcharts** — do not build an Engine C scene solely out of `stageNode` boxes and `arcLink` trees when the topic has pipelines, queues, token sequences, active worker pools, or message channels. Map sequential stages/keys/tokens/registers to `strip`, active pools/queues/windows/rails to `track`, and directional packet/message lanes to `flowPipe` (with canonical `±laneOffset` for opposite-direction pipes so labels never collide). A timed exchange (handshake, RPC, consensus round) is `lifelines`: vertical rules, time-ordered diagonal arrows, and a packet bead on each arrow. A contiguous span that slides (congestion window, two-pointer range, ring-buffer slice) is `windowBracket` on the strip or track that holds the slots. Keep `stageNode` for discrete endpoints that are not lifeline actors, state-machine states, or true tree/graph vertices.
 - **Max 1 outer-margin callout per step** — place it cleanly outside the instrument using `place: "top"` or `place: "bottom"`, and pass `hint: ""` to `studioPage()` so flat 2D conceptual stages have zero overlapping labels and zero 3D orbit chrome.
 
-### The 5 Locked Braun/Rams Kinetic Primitives + Pruning (`stage`)
+### Braun/Rams Kinetic Primitives + Pruning (`stage`)
 
 | Method on `stage` | Exact TypeScript Spec Options | Purpose |
 | :--- | :--- | :--- |
-| `stage.strip(id, spec)` | `{ x, y, eyebrow?, items: [{ id, key, active?, occupied?, dimmed?, accent? }], itemW?, itemH?, gap?, group?, visible? }` | Razor-thin mechanical switchboard / index strip (hash maps, memory tapes, token strips, logic registers). Active keycap physically depresses with a glowing dot underneath. |
+| `stage.strip(id, spec)` | `{ x, y, eyebrow?, items: [{ id, key, active?, occupied?, dimmed?, accent?, state?: "acked"\|"inflight"\|"usable"\|"blocked" }], itemW?, itemH?, gap?, group?, visible? }` | Razor-thin mechanical switchboard / index strip (hash maps, memory tapes, token strips, logic registers). Active keycap physically depresses with a glowing dot underneath. `state` adds quiet protocol coding on that same dot and border: `acked` filled teal dot, `inflight` halo bead, `usable` open ring, `blocked` dimmed with no dot. Omit `state` to keep the original keycap. |
 | `stage.track(id, spec)` | `{ x, y, eyebrow?, slots, tiles: [{ id, key, sublabel?, state?: "idle"\|"active"\|"promoted"\|"evicting", accent? }], evictedTiles?, slotW?, slotH?, gap?, evictEdge?, leftTick?, rightTick?, evictLabel?, showLinks?, group?, visible? }` | Physical milled rail with recessed numbered cavities (`01..0N`), subtle hairline end-cap ticks (`\|← MRU`, `LRU →\|`), open `evict ↘` drop-off edge, and built-in **parabolic lift-arc spring reorder & slide-off eviction physics**. |
-| `stage.arcLink(id, spec)` | `{ from, to, active?, pulse?, accent?, curveDip?, pulseSpeed?, group?, visible? }` | Smooth cubic Bézier tension thread tracking live spring positions. Dims to whisper-thin 14% ink when inactive; illuminates with a single gliding pulse dot when active. |
+| `stage.arcLink(id, spec)` | `{ from, to, active?, pulse?, accent?, curveDip?, pulseSpeed?, pulseLabel?, group?, visible? }` | Smooth cubic Bézier tension thread tracking live spring positions. Dims to whisper-thin 14% ink when inactive; illuminates with a single gliding pulse dot when active. `pulseLabel` rides that dot and preserves caller casing. |
 | `stage.stageNode(id, spec)` | `{ x, y, w?, h?, r?, shape?: "tile"\|"circle", value, sublabel?, state?: "idle"\|"active"\|"muted", accent?, group?, visible? }` | Minimal tactile ceramic tile or instrument dial circle for trees, graphs, state machines, logic gates, attention heads, and B-trees. |
-| `stage.flowPipe(id, spec)` | `{ from, to, rate?, active?, accent?, label?, laneOffset?, arrowhead?, group?, visible? }` | Clean hairline conduit with smooth animated packet beads and directional arrowhead (`arrowhead !== false`) for TCP handshakes, queues, ML pipelines, signal busses, and financial ledgers. Use `laneOffset` (px perpendicular offset, e.g. `+14`/`-14`) for parallel bidirectional lanes; `label` preserves exact capitalization (e.g. `SYN-ACK`, `HTTP/2`, `O(1)`). |
-| `stage.removeMissing(activeIds)` | `(activeIds: Set<string> \| string[])` | **Always call at the end of dynamic sync** to remove stale `arcLink`, `flowPipe`, or `stageNode` IDs no longer present on the current step or variant! |
+| `stage.flowPipe(id, spec)` | `{ from, to, rate?, active?, accent?, label?, laneOffset?, arrowhead?, pulseLabel?, group?, visible? }` | Clean hairline conduit with smooth animated packet beads and directional arrowhead (`arrowhead !== false`) for TCP handshakes, queues, ML pipelines, signal busses, and financial ledgers. Use `laneOffset` (px perpendicular offset, e.g. `+14`/`-14`) for parallel bidirectional lanes; `label` and `pulseLabel` preserve exact capitalization (e.g. `SYN-ACK`, `HTTP/2`, `O(1)`). `pulseLabel` rides the lead bead. |
+| `stage.lifelines(id, spec)` | `{ x, y, actors: [{ id, name }], height, ticks: [{ from, to, label?, accent?, progress? }], pitch?, headW?, headH?, group?, visible? }` | Vertical sequence-diagram lifelines. Actor heads are ceramic tiles; hairlines drop `height` px beneath them. `ticks` are time-ordered: tick 0 is the top band, and each arrow leaves high and arrives lower so the shaft is diagonal. A packet bead travels each arrow (or springs to `progress` when the model owns it). A message whose `from` and `to` are the same actor is a short loop back into that lifeline. Names and labels keep caller casing. |
+| `stage.windowBracket(id, spec)` | `{ trackOrStripId, startIdx, endIdx, label?, accent?, group?, visible? }` | Architectural bracket under an inclusive slot span of an existing `strip` or `track` (create that instrument first). Serifs point up and stop short of the keys. `startIdx` / `endIdx` glide on the kit's critically damped spring when the window slides. `label` keeps caller casing. A span outside `0 .. count-1`, a fractional index, or `startIdx > endIdx` throws `RangeError`. |
+| `stage.removeMissing(activeIds)` | `(activeIds: Set<string> \| string[])` | **Always call at the end of dynamic sync** to remove stale `arcLink`, `flowPipe`, `stageNode`, `lifelines`, or `windowBracket` IDs no longer present on the current step or variant! |
+
+Interfaces, copied from `src/studio/engine-c.ts`:
+
+```ts
+export interface StripItemSpec {
+  id: string;
+  key: string;
+  active?: boolean;
+  occupied?: boolean;
+  dimmed?: boolean;
+  accent?: AccentKey | null;
+  state?: "acked" | "inflight" | "usable" | "blocked";
+}
+
+export interface ArcLinkSpec {
+  from: string | [number, number];
+  to: string | [number, number];
+  active?: boolean;
+  pulse?: boolean;
+  accent?: AccentKey | null;
+  curveDip?: number;
+  pulseSpeed?: number;
+  pulseLabel?: string;
+  group?: string;
+  visible?: boolean;
+}
+
+export interface FlowPipeSpec {
+  from: string | [number, number];
+  to: string | [number, number];
+  rate?: number;
+  active?: boolean;
+  accent?: AccentKey | null;
+  label?: string;
+  laneOffset?: number;
+  arrowhead?: boolean;
+  pulseLabel?: string;
+  group?: string;
+  visible?: boolean;
+}
+
+export interface LifelineActorSpec {
+  id: string;
+  name: string;
+}
+
+export interface LifelineTickSpec {
+  from: string;
+  to: string;
+  label?: string;
+  accent?: AccentKey | null;
+  progress?: number;
+}
+
+export interface LifelinesSpec {
+  x: number;
+  y: number;
+  actors: LifelineActorSpec[];
+  height: number;
+  ticks: LifelineTickSpec[];
+  pitch?: number;
+  headW?: number;
+  headH?: number;
+  group?: string;
+  visible?: boolean;
+}
+
+export interface WindowBracketSpec {
+  trackOrStripId: string;
+  startIdx: number;
+  endIdx: number;
+  label?: string;
+  accent?: AccentKey | null;
+  group?: string;
+  visible?: boolean;
+}
+```
 
 ### Minimal Assembly Example (~34 lines)
 

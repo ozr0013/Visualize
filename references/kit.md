@@ -1,6 +1,13 @@
 # Kit reference
 
 > **Legacy.** This page describes the scene.ts route (the Unfold stage, `verify.mjs`), kept so `examples/lru/`, `retries/`, `attention/` and `lru-3d/` still build. **Do not use it for a new page:** every new page, machine or concept, is a Drawing page on the rig (`references/figures.md`). Where this page and `figures.md` disagree (the camera, the checks, the parts), `figures.md` is right.
+>
+> Sequence lifelines and sliding-window brackets are **not** Unfold parts. They are Engine C methods (`stage.lifelines`, `stage.windowBracket` in `src/studio/engine-c.ts`). The verbatim specs are in `references/studio-engines.md`.
+
+| Engine C method | What it is for |
+|---|---|
+| `lifelines` | Vertical sequence-diagram lifelines, time-ordered diagonal message arrows, and a packet bead on each arrow. |
+| `windowBracket` | Spring-gliding architectural bracket under an inclusive span of an existing `strip` or `track`. |
 
 The world: x and y on the floor, z up, in units of about one screen pixel at 1×. The camera is a fixed 30° isometric view from the (+x, +y, +z) side. On screen, +x runs down-right and +y down-left; the faces you see are the top, the +y face ("left") and the +x face ("right"). Everything here is in `src/`.
 

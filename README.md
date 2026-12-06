@@ -104,7 +104,7 @@ Visualize routes every prompt automatically (`src/studio/router.mjs`) to one of 
 | Engine | Visual Idiom | Used For | Key Primitives |
 |---|---|---|---|
 | **Engine A — 3D Physical CAD Studio** (`src/studio/engine-a.ts`) | Three.js Orthographic Matte-Clay + `EdgesGeometry` + `RoomEnvironment` + procedural GLSL volumetric shaders + damped `OrbitControls` | **Every physical object, machine, fluid/thermal/optical device, hardware, or organ** | `cutawayCylinder`, `bladeRing`, `combustorRing`, `shaft`, `pipe`, `spring`, `gear`, `glassVessel`, `liquidVolume`, `gasVolume`, `pistonPlunger`, `mistCone`, `airVolume`, `jetPlume`, `flowRibbon`, `boxPlate`, `baseMount` |
-| **Engine C — 2D Tactile Conceptual Studio** (`src/studio/engine-c.ts`) | Braun/Rams tactile instruments on warm drafting paper (`#f6f5f0`) / obsidian dark (`#111317`) | **Algorithms, data structures, protocols, distributed systems, ML/transformers, math, finance, circuits** | `strip` (switchboard stages/keys), `track` (milled rail with lift-arc spring reorder & eviction), `flowPipe` (packet lanes), `arcLink` (single-active-thread Bézier), `stageNode` |
+| **Engine C — 2D Tactile Conceptual Studio** (`src/studio/engine-c.ts`) | Braun/Rams tactile instruments on warm drafting paper (`#f6f5f0`) / obsidian dark (`#111317`) | **Algorithms, data structures, protocols, distributed systems, ML/transformers, math, finance, circuits** | `strip` (switchboard stages/keys, with `acked` / `inflight` / `usable` / `blocked`), `track` (milled rail with lift-arc spring reorder & eviction), `flowPipe` (packet lanes), `arcLink` (single-active-thread Bézier), `stageNode`, `lifelines` (sequence diagram), `windowBracket` (sliding span) |
 
 ### Built-in Guardrails
 - **Color Lock:** Structural hardware uses strictly 4 monochrome tokens (`clayLight`, `clayMid`, `clayDark`, `graphite`). Saturated accents (`orange`, `cobalt`, `ember`, `teal`, `gold`) are reserved for active `focus[]` highlights and invisible forces (airflow, flames, pressure, liquids, active packets).
@@ -195,7 +195,7 @@ visualize/
 ├── SKILL.md                     Studio v3.1 pipeline, 2-Engine split & guardrails
 ├── src/studio/
 │   ├── engine-a.ts              Engine A: Three.js Orthographic Matte-Clay 3D CAD + Volumetric WebGL shaders
-│   ├── engine-c.ts              Engine C: 2D Tactile Conceptual Studio (strip, track, flowPipe, arcLink, stageNode)
+│   ├── engine-c.ts              Engine C: 2D Tactile Conceptual Studio (strip, track, flowPipe, arcLink, stageNode, lifelines, windowBracket)
 │   ├── director.mjs             Unified Frameless Director Shell (telemetry, focus/reveal, callouts, challenges)
 │   ├── studio-page.mjs          Standalone offline HTML bundler
 │   └── router.mjs               Deterministic 2-Engine topic router
@@ -241,7 +241,7 @@ node scripts/check-studio.mjs dist/turbofan-studio.html --shots /tmp/shots --fas
 
 ## Contributing
 
-Contributions are welcome! Check the [open issues](https://github.com/Aaryan1524/Visualize/issues) for roadmap items (Engine A reciprocating primitives, Engine C lifelines/brackets, narration-vs-model numeric audit), or see [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
+Contributions are welcome! Check the [open issues](https://github.com/Aaryan1524/Visualize/issues) for roadmap items (Engine A reciprocating primitives, narration-vs-model numeric audit), or see [CONTRIBUTING.md](CONTRIBUTING.md), [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md), and [SECURITY.md](SECURITY.md).
 
 ## License
 
