@@ -44,6 +44,8 @@ export const ENGINES = Object.freeze({
       "arcLink",
       "stageNode",
       "flowPipe",
+      "lifelines",
+      "windowBracket",
     ]),
   }),
 });

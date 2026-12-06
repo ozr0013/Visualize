@@ -2,6 +2,10 @@
 
 One version covers the kit and the skill (`package.json` `version` and `SKILL.md` `metadata.version` move together). Each entry names the failure that caused it, so the reason for a rule is never lost.
 
+## [Unreleased]
+
+- **Sequence lifelines and sliding-window brackets (`src/studio/engine-c.ts`):** A TCP handshake and sliding window had to be faked with generic strips and pipes, so message order and the live span were not instruments. Engine C now draws vertical lifelines with time-ordered diagonal arrows and packet beads, a spring-gliding bracket under a contiguous strip or track span, quiet `acked` / `inflight` / `usable` / `blocked` slot coding, and an optional label that rides an active pulse.
+
 ## [3.2.0] (2026-12-02) — Real-World Reference Grounding & Adversarial Fresh-Context Verifiers
 
 Building a complex aerospace cutaway (`raptor-engine`) exposed a **Geometry–Physics Crack** in v3.1: without a mandatory reference-grounding step, the builder defaulted to a tidy symmetric textbook schematic instead of the real asymmetric hardware layout; Verifier 1 audited `model.mjs` and text without seeing the PNG screenshots, while Verifier 2 audited only design hygiene (silhouettes, overlaps, contrast) without checking real-world engineering anatomy. 3.2.0 closes that gap permanently across the skill, review harness, and QA manuals.

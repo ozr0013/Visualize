@@ -10,6 +10,8 @@
  *   - Crisp aligned `<svg class="ec-svg">` overlay: retina typography, rounded
  *     editorial cards, contiguous array rows, dashed architectural zones,
  *     zero-overlap orthogonal rounded connectors, and glowing data packets.
+ *   - Sequence lifelines and a spring-gliding window bracket so protocol
+ *     timing and sliding windows are instruments, not restyled strips.
  */
 
 /* -------------------------------------------------------------------------- */
@@ -890,6 +892,492 @@ export function computeFlowPipeGeometry(
   return { start, p1, p2, end, d, midpoint, normal, labelPos, endAngle, arrowPath };
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Sequence lifelines, sliding-window brackets, slot coding, pulse labels   */
+/* -------------------------------------------------------------------------- */
+
+/** Switchboard slot size. The strip renderer and `windowBracket` both read these. */
+export const STRIP_DEFAULTS = { itemW: 72, itemH: 46, gap: 10 } as const;
+
+/** Milled-rail slot size. The track renderer and `windowBracket` both read these. */
+export const TRACK_DEFAULTS = { slotW: 118, slotH: 84, gap: 24 } as const;
+
+/** Sequence-diagram column. Pitch stays wider than the head so actor names never touch. */
+export const LIFELINE_DEFAULTS = { pitch: 168, headW: 112, headH: 40, selfLoop: 34 } as const;
+
+const STRIP_SLOT_STATES = ["acked", "inflight", "usable", "blocked"] as const;
+export type StripSlotState = (typeof STRIP_SLOT_STATES)[number];
+
+export interface StripSlotCoding {
+  state: StripSlotState;
+  /** Saturated accent for the dot and border. Blocked stays on the ceramic stroke. */
+  accent: AccentKey | null;
+  borderWidth: number;
+  /** `filled` settled dot, `halo` in-flight bead, `ring` open slot, `none` blocked. */
+  dot: "filled" | "halo" | "ring" | "none";
+  dim: boolean;
+}
+
+/**
+ * Quiet tactile coding for a protocol slot. The four states differ by dot and
+ * border only — no badges — and every colour is an existing accent token.
+ * `accent` overrides the state's default except for `blocked`, which stays quiet.
+ */
+export function stripSlotCoding(state: StripSlotState, accent?: AccentKey | null): StripSlotCoding {
+  if (!(STRIP_SLOT_STATES as readonly string[]).includes(state)) {
+    throw new RangeError(
+      `Unknown strip slot state "${String(state)}". Expected acked, inflight, usable, or blocked.`,
+    );
+  }
+  switch (state) {
+    case "acked":
+      return { state, accent: accent ?? "teal", borderWidth: 1.35, dot: "filled", dim: false };
+    case "inflight":
+      return { state, accent: accent ?? "cobalt", borderWidth: 1.65, dot: "halo", dim: false };
+    case "usable":
+      return { state, accent: accent ?? "gold", borderWidth: 1.15, dot: "ring", dim: false };
+    case "blocked":
+      return { state, accent: null, borderWidth: 1, dot: "none", dim: true };
+  }
+}
+
+/** Preserves caller casing for a label that rides an active packet bead. */
+export function formatPulseLabel(label: string | undefined): string {
+  return formatFlowPipeLabel(label);
+}
+
+/** Preserves caller casing for the architectural window-bracket label. */
+export function formatBracketLabel(label: string | undefined): string {
+  return formatFlowPipeLabel(label);
+}
+
+/**
+ * Place a micro-label just off a moving bead, ahead of it along the direction
+ * of travel. With no `avoid` point the label sits on the side that reads as
+ * above the stroke. Pass the pipe's own label position as `avoid` so the
+ * riding word takes the other side and the two never stack.
+ */
+export function placePulseLabel(bead: Point2D, angle: number, avoid?: Point2D): Point2D {
+  if (!Number.isFinite(bead.x) || !Number.isFinite(bead.y) || !Number.isFinite(angle)) {
+    throw new RangeError("placePulseLabel needs a finite bead and travel angle.");
+  }
+  if (avoid && (!Number.isFinite(avoid.x) || !Number.isFinite(avoid.y))) {
+    throw new RangeError("placePulseLabel avoid point must be finite.");
+  }
+  const px = -Math.sin(angle);
+  const py = Math.cos(angle);
+  const tx = Math.cos(angle);
+  const ty = Math.sin(angle);
+  const sides = [1, -1].map((sign) => ({
+    x: bead.x + sign * px * 14 + tx * 16,
+    y: bead.y + sign * py * 14 + ty * 16,
+  }));
+  if (!avoid) {
+    return sides[0]!.y <= sides[1]!.y ? sides[0]! : sides[1]!;
+  }
+  const dist = (p: Point2D) => Math.hypot(p.x - avoid.x, p.y - avoid.y);
+  return dist(sides[0]!) >= dist(sides[1]!) ? sides[0]! : sides[1]!;
+}
+
+export interface SlotRun {
+  count: number;
+  slotW: number;
+  slotH: number;
+  gap: number;
+  /** Width of the slots themselves, without the plate's outer padding. */
+  width: number;
+  left(index: number): number;
+  rect(index: number): Rect2D;
+}
+
+function assertPositiveSlot(slotW: number, slotH: number, gap: number, what: string): void {
+  if (!Number.isFinite(slotW) || slotW <= 0 || !Number.isFinite(slotH) || slotH <= 0) {
+    throw new RangeError(`${what} slot width and height must be positive finite numbers.`);
+  }
+  if (!Number.isFinite(gap) || gap < 0) {
+    throw new RangeError(`${what} gap must be a non-negative finite number.`);
+  }
+}
+
+function buildSlotRun(count: number, slotW: number, slotH: number, gap: number): SlotRun {
+  const width = count * slotW + Math.max(0, count - 1) * gap;
+  return {
+    count,
+    slotW,
+    slotH,
+    gap,
+    width,
+    left(index: number) {
+      return index * (slotW + gap);
+    },
+    rect(index: number) {
+      return { x: index * (slotW + gap), y: 0, w: slotW, h: slotH };
+    },
+  };
+}
+
+/** Slot run for a switchboard strip. `count` is `items.length`. */
+export function stripSlotRun(spec: { count: number; itemW?: number; itemH?: number; gap?: number }): SlotRun {
+  if (!Number.isInteger(spec.count) || spec.count < 1) {
+    throw new RangeError(`strip slot run needs a positive integer count, got ${String(spec.count)}.`);
+  }
+  const slotW = spec.itemW ?? STRIP_DEFAULTS.itemW;
+  const slotH = spec.itemH ?? STRIP_DEFAULTS.itemH;
+  const gap = spec.gap ?? STRIP_DEFAULTS.gap;
+  assertPositiveSlot(slotW, slotH, gap, "strip");
+  return buildSlotRun(spec.count, slotW, slotH, gap);
+}
+
+/**
+ * Slot run for a milled track. `slots` is rounded the same way the rail is drawn
+ * (`Math.max(1, Math.round(slots))`), so a bracket and the cavities share an index.
+ */
+export function trackSlotRun(spec: { slots: number; slotW?: number; slotH?: number; gap?: number }): SlotRun {
+  if (!Number.isFinite(spec.slots)) {
+    throw new RangeError(`track slots must be a finite number, got ${String(spec.slots)}.`);
+  }
+  const count = Math.max(1, Math.round(spec.slots));
+  const slotW = spec.slotW ?? TRACK_DEFAULTS.slotW;
+  const slotH = spec.slotH ?? TRACK_DEFAULTS.slotH;
+  const gap = spec.gap ?? TRACK_DEFAULTS.gap;
+  assertPositiveSlot(slotW, slotH, gap, "track");
+  return buildSlotRun(count, slotW, slotH, gap);
+}
+
+export interface WindowBracketGeometry {
+  startIdx: number;
+  endIdx: number;
+  /** Outer left edge of the first slot in the span. */
+  x0: number;
+  /** Outer right edge of the last slot in the span. */
+  x1: number;
+  /** Horizontal bar, strictly below the slots. */
+  barY: number;
+  serif: number;
+  path: string;
+  labelX: number;
+  labelY: number;
+  anchor: Point2D;
+}
+
+export interface WindowBracketSpring {
+  left: SpringState;
+  right: SpringState;
+}
+
+function chevronPath(tip: Point2D, angle: number, length = 7, wing = 3.6): string {
+  const cos = Math.cos(angle);
+  const sin = Math.sin(angle);
+  const lx = tip.x - cos * length - sin * wing;
+  const ly = tip.y - sin * length + cos * wing;
+  const rx = tip.x - cos * length + sin * wing;
+  const ry = tip.y - sin * length - cos * wing;
+  return `M ${lx.toFixed(2)} ${ly.toFixed(2)} L ${tip.x.toFixed(2)} ${tip.y.toFixed(2)} L ${rx.toFixed(2)} ${ry.toFixed(2)}`;
+}
+
+/** Architectural bracket path for a span that may be mid-glide (`x0`/`x1` are live). */
+export function windowBracketPath(x0: number, x1: number, barY: number, serif: number): string {
+  const top = barY - serif;
+  return `M ${x0.toFixed(2)} ${top.toFixed(2)} L ${x0.toFixed(2)} ${barY.toFixed(2)} L ${x1.toFixed(2)} ${barY.toFixed(2)} L ${x1.toFixed(2)} ${top.toFixed(2)}`;
+}
+
+/**
+ * Bracket under a contiguous inclusive slot span. Serifs point up at the slots
+ * and stop short of them, so the bracket never covers a key.
+ * Throws `RangeError` when the span is not an inclusive in-range integer interval.
+ */
+export function computeWindowBracket(input: {
+  count: number;
+  slotW: number;
+  slotH: number;
+  gap: number;
+  startIdx: number;
+  endIdx: number;
+  clearance?: number;
+  serif?: number;
+}): WindowBracketGeometry {
+  if (!Number.isInteger(input.count) || input.count < 1) {
+    throw new RangeError(`windowBracket count must be a positive integer, got ${String(input.count)}.`);
+  }
+  assertPositiveSlot(input.slotW, input.slotH, input.gap, "windowBracket");
+  if (!Number.isInteger(input.startIdx) || !Number.isInteger(input.endIdx)) {
+    throw new RangeError(
+      `windowBracket startIdx and endIdx must be integers, got ${String(input.startIdx)}..${String(input.endIdx)}.`,
+    );
+  }
+  if (input.startIdx < 0 || input.endIdx >= input.count || input.startIdx > input.endIdx) {
+    throw new RangeError(
+      `windowBracket span ${input.startIdx}..${input.endIdx} is outside 0..${input.count - 1}.`,
+    );
+  }
+  const clearance = input.clearance ?? 10;
+  const serif = input.serif ?? 9;
+  if (!Number.isFinite(clearance) || clearance < 0 || !Number.isFinite(serif) || serif <= 0) {
+    throw new RangeError("windowBracket clearance must be ≥ 0 and serif must be a positive length.");
+  }
+  const run = buildSlotRun(input.count, input.slotW, input.slotH, input.gap);
+  const x0 = run.left(input.startIdx);
+  const x1 = run.left(input.endIdx) + input.slotW;
+  const barY = input.slotH + clearance + serif;
+  const labelX = (x0 + x1) / 2;
+  const labelY = barY + 14;
+  return {
+    startIdx: input.startIdx,
+    endIdx: input.endIdx,
+    x0,
+    x1,
+    barY,
+    serif,
+    path: windowBracketPath(x0, x1, barY, serif),
+    labelX,
+    labelY,
+    anchor: { x: labelX, y: barY },
+  };
+}
+
+/**
+ * Glide the bracket's two edges toward a new span. Both edges use the same
+ * critically damped spring as the rest of the kit, so a sliding window does
+ * not overshoot the slots it is marking.
+ */
+export function stepWindowBracket(
+  state: WindowBracketSpring,
+  target: { x0: number; x1: number },
+  dt: number,
+): WindowBracketSpring {
+  if (!Number.isFinite(target.x0) || !Number.isFinite(target.x1)) {
+    throw new RangeError("windowBracket spring target must be finite.");
+  }
+  if (!Number.isFinite(dt) || dt < 0) {
+    throw new RangeError(`windowBracket spring dt must be a non-negative finite number, got ${String(dt)}.`);
+  }
+  return {
+    left: stepSpring(state.left, target.x0, dt, 220),
+    right: stepSpring(state.right, target.x1, dt, 220),
+  };
+}
+
+export interface LifelineLayout {
+  pitch: number;
+  headW: number;
+  headH: number;
+  /** Local center x of each actor. Actor 0 sits at `headW / 2`. */
+  actorX: number[];
+  /** Top of each vertical line, flush with the bottom of its head tile. */
+  lineTop: number;
+  lineBottom: number;
+  /** Local y where message i leaves its sender. */
+  leaveY: number[];
+  /** Local y where message i arrives. Later than `leaveY`, so the arrow slopes with time. */
+  arriveY: number[];
+  width: number;
+  /** Head plus lifeline. */
+  height: number;
+}
+
+/**
+ * Column centers and time bands for a sequence diagram.
+ * Messages share the lifeline height in order: tick 0 is the top band, and
+ * each arrow leaves high and arrives lower so time reads downward.
+ */
+export function computeLifelineLayout(input: {
+  actorCount: number;
+  height: number;
+  tickCount: number;
+  pitch?: number;
+  headW?: number;
+  headH?: number;
+}): LifelineLayout {
+  if (!Number.isInteger(input.actorCount) || input.actorCount < 1) {
+    throw new RangeError(`lifelines needs at least 1 actor, got ${String(input.actorCount)}.`);
+  }
+  if (!Number.isFinite(input.height) || input.height <= 0) {
+    throw new RangeError(`lifelines height must be a positive length, got ${String(input.height)}.`);
+  }
+  if (!Number.isInteger(input.tickCount) || input.tickCount < 0) {
+    throw new RangeError(`lifelines tickCount must be a non-negative integer, got ${String(input.tickCount)}.`);
+  }
+  const headW = input.headW ?? LIFELINE_DEFAULTS.headW;
+  const headH = input.headH ?? LIFELINE_DEFAULTS.headH;
+  if (!Number.isFinite(headW) || headW <= 0 || !Number.isFinite(headH) || headH <= 0) {
+    throw new RangeError("lifelines head width and height must be positive.");
+  }
+  const pitch = input.pitch ?? Math.max(LIFELINE_DEFAULTS.pitch, headW + 36);
+  if (!Number.isFinite(pitch) || pitch < headW) {
+    throw new RangeError(`lifelines pitch (${pitch}) must be at least the head width (${headW}).`);
+  }
+  const actorX = Array.from({ length: input.actorCount }, (_, i) => headW / 2 + i * pitch);
+  const lineTop = headH;
+  const lineBottom = headH + input.height;
+  const leaveY: number[] = [];
+  const arriveY: number[] = [];
+  if (input.tickCount > 0) {
+    const band = input.height / input.tickCount;
+    for (let i = 0; i < input.tickCount; i++) {
+      leaveY.push(lineTop + band * i + band * 0.28);
+      arriveY.push(lineTop + band * i + band * 0.72);
+    }
+  }
+  const width = headW + (input.actorCount - 1) * pitch;
+  return { pitch, headW, headH, actorX, lineTop, lineBottom, leaveY, arriveY, width, height: lineBottom };
+}
+
+export interface LifelineArrowGeometry {
+  self: boolean;
+  from: Point2D;
+  to: Point2D;
+  angle: number;
+  shaft: string;
+  arrowPath: string;
+  bead: Point2D;
+  labelPos: Point2D;
+  length: number;
+}
+
+function clampUnit(t: number): number {
+  if (!Number.isFinite(t)) return 0;
+  return Math.max(0, Math.min(1, t));
+}
+
+/**
+ * One message arrow. Distinct actors get a straight diagonal that arrives
+ * lower than it leaves. A message to the same actor is a short loop on the
+ * right of that lifeline, with the head pointing back into the line.
+ * `progress` is clamped to 0..1; non-finite progress parks the bead at the start.
+ */
+export function computeLifelineArrow(
+  fromX: number,
+  toX: number,
+  leaveY: number,
+  arriveY: number,
+  progress: number,
+): LifelineArrowGeometry {
+  const coords: Array<[string, number]> = [
+    ["fromX", fromX],
+    ["toX", toX],
+    ["leaveY", leaveY],
+    ["arriveY", arriveY],
+  ];
+  for (const [name, value] of coords) {
+    if (!Number.isFinite(value)) {
+      throw new RangeError(`lifeline arrow ${name} must be finite.`);
+    }
+  }
+  const t = clampUnit(progress);
+  const self = Math.abs(fromX - toX) < 0.5;
+  if (self) {
+    const w = LIFELINE_DEFAULTS.selfLoop;
+    const pts: Point2D[] = [
+      { x: fromX, y: leaveY },
+      { x: fromX + w, y: leaveY },
+      { x: fromX + w, y: arriveY },
+      { x: fromX, y: arriveY },
+    ];
+    const bead = samplePolyline(pts, t);
+    const tip = pts[3]!;
+    const angle = Math.atan2(tip.y - pts[2]!.y, tip.x - pts[2]!.x);
+    let length = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      length += Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.y - pts[i]!.y);
+    }
+    const shaft = pts
+      .map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(2)} ${p.y.toFixed(2)}`)
+      .join(" ");
+    return {
+      self: true,
+      from: pts[0]!,
+      to: tip,
+      angle,
+      shaft,
+      arrowPath: chevronPath(tip, angle),
+      bead: { x: bead.x, y: bead.y },
+      labelPos: { x: fromX + w + 10, y: (leaveY + arriveY) / 2 },
+      length,
+    };
+  }
+  const from = { x: fromX, y: leaveY };
+  const to = { x: toX, y: arriveY };
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const length = Math.hypot(dx, dy);
+  const angle = length > 1e-6 ? Math.atan2(dy, dx) : 0;
+  const bead = { x: from.x + dx * t, y: from.y + dy * t };
+  let nx = length > 1e-6 ? -dy / length : 0;
+  let ny = length > 1e-6 ? dx / length : -1;
+  if (ny > 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return {
+    self: false,
+    from,
+    to,
+    angle,
+    shaft: `M ${from.x.toFixed(2)} ${from.y.toFixed(2)} L ${to.x.toFixed(2)} ${to.y.toFixed(2)}`,
+    arrowPath: chevronPath(to, angle),
+    bead,
+    labelPos: { x: (from.x + to.x) / 2 + nx * 14, y: (from.y + to.y) / 2 + ny * 14 },
+    length,
+  };
+}
+
+export interface LifelineActorSpec {
+  id: string;
+  /** Head label. Casing is preserved (no forced uppercase). */
+  name: string;
+}
+
+export interface LifelineTickSpec {
+  from: string;
+  to: string;
+  /** Message name drawn beside the arrow. Casing is preserved. */
+  label?: string;
+  accent?: AccentKey | null;
+  /**
+   * Bead position along this arrow, 0 at the sender and 1 at the receiver.
+   * Omit it and the stage animates the bead. Set it from the model when the
+   * packet's progress is part of the simulation.
+   */
+  progress?: number;
+}
+
+/**
+ * Reject a lifeline cast that would draw an arrow to nobody or two heads
+ * with the same id. Called by `stage.lifelines` before anything is mounted.
+ */
+export function assertLifelineCast(
+  actors: readonly LifelineActorSpec[],
+  ticks: readonly LifelineTickSpec[],
+): void {
+  if (!Array.isArray(actors) || actors.length < 1) {
+    throw new RangeError("lifelines needs at least one actor.");
+  }
+  const ids = new Set<string>();
+  for (const actor of actors) {
+    if (!actor || typeof actor.id !== "string" || actor.id.trim() === "") {
+      throw new RangeError("lifelines actor id must be a non-empty string.");
+    }
+    if (typeof actor.name !== "string" || actor.name.trim() === "") {
+      throw new RangeError(`lifelines actor "${actor.id}" needs a name.`);
+    }
+    if (ids.has(actor.id)) {
+      throw new RangeError(`lifelines actor id "${actor.id}" is duplicated.`);
+    }
+    ids.add(actor.id);
+  }
+  if (!Array.isArray(ticks)) {
+    throw new RangeError("lifelines ticks must be an array of messages.");
+  }
+  ticks.forEach((tick, i) => {
+    if (!tick || typeof tick.from !== "string" || typeof tick.to !== "string") {
+      throw new RangeError(`lifelines tick ${i} needs string from and to actor ids.`);
+    }
+    if (!ids.has(tick.from) || !ids.has(tick.to)) {
+      throw new RangeError(`lifelines tick ${i} references an unknown actor.`);
+    }
+  });
+}
+
 function dedupeSorted(values: number[], tol = 1.5): number[] {
   const sorted = values.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
   const out: number[] = [];
@@ -1342,6 +1830,12 @@ export interface StripItemSpec {
   occupied?: boolean;
   dimmed?: boolean;
   accent?: AccentKey | null;
+  /**
+   * Quiet protocol coding on the slot's dot and border.
+   * `acked` filled dot, `inflight` halo bead, `usable` open ring, `blocked` dim with no dot.
+   * Omit it to keep the keycap's active/occupied look.
+   */
+  state?: StripSlotState;
 }
 
 export interface StripSpec {
@@ -1391,6 +1885,8 @@ export interface ArcLinkSpec {
   accent?: AccentKey | null;
   curveDip?: number;
   pulseSpeed?: number;
+  /** Short label that rides the active pulse bead. Casing is preserved. */
+  pulseLabel?: string;
   group?: string;
   visible?: boolean;
 }
@@ -1421,6 +1917,38 @@ export interface FlowPipeSpec {
   laneOffset?: number;
   /** Render a crisp directional chevron/arrowhead at the `to` end of the pipe (default: `true`). */
   arrowhead?: boolean;
+  /** Short label that rides the lead active packet bead. Casing is preserved. */
+  pulseLabel?: string;
+  group?: string;
+  visible?: boolean;
+}
+
+export interface LifelinesSpec {
+  x: number;
+  y: number;
+  actors: LifelineActorSpec[];
+  /** Length of each vertical lifeline below its head tile, in px. */
+  height: number;
+  /** Time-ordered messages, top to bottom. Each arrow arrives lower than it leaves. */
+  ticks: LifelineTickSpec[];
+  /** Column pitch. Defaults to at least {@link LIFELINE_DEFAULTS.pitch}, and never narrower than the head. */
+  pitch?: number;
+  headW?: number;
+  headH?: number;
+  group?: string;
+  visible?: boolean;
+}
+
+export interface WindowBracketSpec {
+  /** Id of an existing `strip` or `track`. Create that instrument before the bracket. */
+  trackOrStripId: string;
+  /** Inclusive index of the first slot in the span. */
+  startIdx: number;
+  /** Inclusive index of the last slot in the span. */
+  endIdx: number;
+  /** Drawn under the bar. Casing is preserved. */
+  label?: string;
+  accent?: AccentKey | null;
   group?: string;
   visible?: boolean;
 }
@@ -1435,6 +1963,8 @@ export interface EditorialStage {
   arcLink(id: string, spec: ArcLinkSpec): void;
   stageNode(id: string, spec: StageNodeSpec): void;
   flowPipe(id: string, spec: FlowPipeSpec): void;
+  lifelines(id: string, spec: LifelinesSpec): void;
+  windowBracket(id: string, spec: WindowBracketSpec): void;
   /* Legacy Editorial Primitives */
   upsertZone(id: string, spec: ZoneSpec): void;
   upsertNode(id: string, spec: NodeSpec): void;
@@ -1675,6 +2205,7 @@ interface ArcLinkEntity {
   endRing: SVGCircleElement;
   pulseHalo: SVGCircleElement;
   pulseCore: SVGCircleElement;
+  pulseLabel: SVGTextElement;
 }
 
 interface StageNodeEntity {
@@ -1703,6 +2234,54 @@ interface FlowPipeEntity {
   strokePath: SVGPathElement;
   arrowPath: SVGPathElement;
   beads: SVGCircleElement[];
+  labelText: SVGTextElement;
+  pulseLabel: SVGTextElement;
+}
+
+interface LifelineActorDom {
+  g: SVGGElement;
+  head: SVGRectElement;
+  highlight: SVGLineElement;
+  name: SVGTextElement;
+  line: SVGLineElement;
+}
+
+interface LifelineMessageDom {
+  shaft: SVGPathElement;
+  head: SVGPathElement;
+  beadHalo: SVGCircleElement;
+  bead: SVGCircleElement;
+  label: SVGTextElement;
+  progress: SpringState;
+}
+
+interface LifelineEntity {
+  id: string;
+  spec: LifelinesSpec;
+  x: SpringState;
+  y: SpringState;
+  opacity: SpringState;
+  scale: SpringState;
+  phase: number;
+  el: SVGGElement;
+  actorsLayer: SVGGElement;
+  messagesLayer: SVGGElement;
+  actorDoms: Map<string, LifelineActorDom>;
+  messageDoms: LifelineMessageDom[];
+  anchors: Map<string, Point2D>;
+}
+
+interface WindowBracketEntity {
+  id: string;
+  spec: WindowBracketSpec;
+  left: SpringState;
+  right: SpringState;
+  opacity: SpringState;
+  placed: boolean;
+  hostId: string | null;
+  anchor: Point2D;
+  el: SVGGElement;
+  bracketPath: SVGPathElement;
   labelText: SVGTextElement;
 }
 
@@ -1767,6 +2346,8 @@ export function createEditorialStage(
   const arcLinks = new Map<string, ArcLinkEntity>();
   const stageNodes = new Map<string, StageNodeEntity>();
   const flowPipes = new Map<string, FlowPipeEntity>();
+  const lifelineFigs = new Map<string, LifelineEntity>();
+  const windowBrackets = new Map<string, WindowBracketEntity>();
 
   // Inject aligned crisp SVG layer over canvas inside canvas.parentElement
   const parent = canvas.parentElement ?? document.body;
@@ -1923,6 +2504,8 @@ export function createEditorialStage(
   const arraysLayer = svgEl("g", { class: "ec-arrays" });
   const stripsLayer = svgEl("g", { class: "ec-strips" });
   const tracksLayer = svgEl("g", { class: "ec-tracks" });
+  const lifelinesLayer = svgEl("g", { class: "ec-lifelines-layer" });
+  const bracketsLayer = svgEl("g", { class: "ec-window-brackets" });
   const arcLinksLayer = svgEl("g", { class: "ec-arc-links" });
   const stageNodesLayer = svgEl("g", { class: "ec-stage-nodes" });
   const nodesLayer = svgEl("g", { class: "ec-nodes" });
@@ -1934,6 +2517,8 @@ export function createEditorialStage(
   worldGroup.appendChild(arraysLayer);
   worldGroup.appendChild(stripsLayer);
   worldGroup.appendChild(tracksLayer);
+  worldGroup.appendChild(lifelinesLayer);
+  worldGroup.appendChild(bracketsLayer);
   worldGroup.appendChild(arcLinksLayer);
   worldGroup.appendChild(stageNodesLayer);
   worldGroup.appendChild(nodesLayer);
@@ -2347,7 +2932,7 @@ export function createEditorialStage(
     }
   }
 
-  // ---- Tactile Kinetic Instrument Primitives (5 Locked Primitives) ----
+  // ---- Tactile Kinetic Instrument Primitives ----
 
   function strip(id: string, spec: StripSpec): void {
     const safeX = Number.isFinite(spec.x) ? spec.x : 0;
@@ -2484,6 +3069,14 @@ export function createEditorialStage(
       const endRing = svgEl("circle", { r: "3.2" });
       const pulseHalo = svgEl("circle", { r: "7.5", filter: "url(#ec-dot-glow)" });
       const pulseCore = svgEl("circle", { r: "3.6" });
+      const pulseLabel = svgEl("text", {
+        class: "ec-pulse-label",
+        "font-family": "var(--mono, ui-monospace, monospace)",
+        "font-size": "9.5",
+        "font-weight": "600",
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+      });
 
       el.appendChild(glowPath);
       el.appendChild(strokePath);
@@ -2491,6 +3084,7 @@ export function createEditorialStage(
       el.appendChild(endRing);
       el.appendChild(pulseHalo);
       el.appendChild(pulseCore);
+      el.appendChild(pulseLabel);
       arcLinksLayer.appendChild(el);
 
       const initVis = spec.visible !== false && isRevealed(id, spec.group);
@@ -2507,6 +3101,7 @@ export function createEditorialStage(
         endRing,
         pulseHalo,
         pulseCore,
+        pulseLabel,
       };
       arcLinks.set(id, ent);
     } else {
@@ -2594,12 +3189,21 @@ export function createEditorialStage(
         "letter-spacing": "0.06em",
         "text-anchor": "middle",
       });
+      const pulseLabel = svgEl("text", {
+        class: "ec-pulse-label",
+        "font-family": "var(--mono, ui-monospace, monospace)",
+        "font-size": "9.5",
+        "font-weight": "600",
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+      });
 
       el.appendChild(trackPath);
       el.appendChild(strokePath);
       el.appendChild(arrowPath);
       for (const b of beads) el.appendChild(b);
       el.appendChild(labelText);
+      el.appendChild(pulseLabel);
       flowPipesLayer.appendChild(el);
 
       const initVis = spec.visible !== false && isRevealed(id, spec.group);
@@ -2615,10 +3219,107 @@ export function createEditorialStage(
         arrowPath,
         beads,
         labelText,
+        pulseLabel,
       };
       flowPipes.set(id, ent);
     } else {
       ent.spec = spec;
+    }
+  }
+
+  function lifelines(id: string, spec: LifelinesSpec): void {
+    const actors = spec.actors ?? [];
+    const ticks = spec.ticks ?? [];
+    assertLifelineCast(actors, ticks);
+    const safeX = Number.isFinite(spec.x) ? spec.x : 0;
+    const safeY = Number.isFinite(spec.y) ? spec.y : 0;
+    // Validate geometry up front so a bad height fails at the call, not mid-frame.
+    computeLifelineLayout({
+      actorCount: actors.length,
+      height: spec.height,
+      tickCount: ticks.length,
+      pitch: spec.pitch,
+      headW: spec.headW,
+      headH: spec.headH,
+    });
+    const norm: LifelinesSpec = { ...spec, actors, ticks, x: safeX, y: safeY };
+
+    let ent = lifelineFigs.get(id);
+    if (!ent) {
+      const el = svgEl("g", { class: "ec-lifelines", "data-id": id });
+      const actorsLayer = svgEl("g", { class: "ec-lifeline-actors" });
+      const messagesLayer = svgEl("g", { class: "ec-lifeline-messages" });
+      el.appendChild(actorsLayer);
+      el.appendChild(messagesLayer);
+      lifelinesLayer.appendChild(el);
+      const initVis = norm.visible !== false && isRevealed(id, norm.group);
+      ent = {
+        id,
+        spec: norm,
+        x: { value: safeX, velocity: 0 },
+        y: { value: safeY, velocity: 0 },
+        opacity: { value: initVis ? 1 : 0, velocity: 0 },
+        scale: { value: initVis ? 1 : 0.96, velocity: 0 },
+        phase: 0,
+        el,
+        actorsLayer,
+        messagesLayer,
+        actorDoms: new Map(),
+        messageDoms: [],
+        anchors: new Map(),
+      };
+      lifelineFigs.set(id, ent);
+    } else {
+      ent.spec = norm;
+    }
+  }
+
+  function windowBracket(id: string, spec: WindowBracketSpec): void {
+    if (!spec || typeof spec.trackOrStripId !== "string" || spec.trackOrStripId.trim() === "") {
+      throw new RangeError(`windowBracket "${id}" needs a trackOrStripId.`);
+    }
+    if (!strips.has(spec.trackOrStripId) && !tracks.has(spec.trackOrStripId)) {
+      throw new RangeError(
+        `windowBracket "${id}" has no strip or track "${spec.trackOrStripId}". Create that instrument first.`,
+      );
+    }
+    const norm: WindowBracketSpec = { ...spec };
+    let ent = windowBrackets.get(id);
+    if (!ent) {
+      const el = svgEl("g", { class: "ec-window-bracket", "data-id": id });
+      const bracketPath = svgEl("path", {
+        fill: "none",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round",
+      });
+      const labelText = svgEl("text", {
+        "font-family": "var(--mono, ui-monospace, monospace)",
+        "font-size": "10.5",
+        "font-weight": "600",
+        "text-anchor": "middle",
+        "dominant-baseline": "central",
+      });
+      el.appendChild(bracketPath);
+      el.appendChild(labelText);
+      bracketsLayer.appendChild(el);
+      const initVis = norm.visible !== false && isRevealed(id, norm.group);
+      ent = {
+        id,
+        spec: norm,
+        left: { value: 0, velocity: 0 },
+        right: { value: 0, velocity: 0 },
+        opacity: { value: initVis ? 1 : 0, velocity: 0 },
+        placed: false,
+        hostId: null,
+        anchor: { x: 0, y: 0 },
+        el,
+        bracketPath,
+        labelText,
+      };
+      windowBrackets.set(id, ent);
+    } else {
+      if (ent.hostId !== norm.trackOrStripId) ent.placed = false;
+      ent.spec = norm;
     }
   }
 
@@ -2654,6 +3355,12 @@ export function createEditorialStage(
     for (const [id, ent] of flowPipes) {
       if (!keep.has(id)) ent.spec = { ...ent.spec, visible: false };
     }
+    for (const [id, ent] of lifelineFigs) {
+      if (!keep.has(id)) ent.spec = { ...ent.spec, visible: false };
+    }
+    for (const [id, ent] of windowBrackets) {
+      if (!keep.has(id)) ent.spec = { ...ent.spec, visible: false };
+    }
   }
 
   // ---- Endpoint Resolution for Connectors, ArcLinks & Callout Anchors ----
@@ -2680,6 +3387,13 @@ export function createEditorialStage(
     if (fp) return { pt: fp.midpoint, visible: fp.opacity.value >= 0.08 };
     const al = arcLinks.get(ref);
     if (al) return { pt: al.midpoint, visible: al.opacity.value >= 0.08 };
+    for (const ll of lifelineFigs.values()) {
+      const hit = ll.anchors.get(ref);
+      if (hit) return { pt: hit, visible: ll.opacity.value >= 0.08 };
+    }
+    for (const br of windowBrackets.values()) {
+      if (ref === br.id) return { pt: br.anchor, visible: br.opacity.value >= 0.08 };
+    }
     return null;
   }
 
@@ -2922,6 +3636,19 @@ export function createEditorialStage(
     for (const fp of flowPipes.values()) {
       ids.add(fp.id);
       addGroup(fp.spec.group);
+    }
+
+    for (const ll of lifelineFigs.values()) {
+      ids.add(ll.id);
+      addGroup(ll.spec.group);
+      for (const actor of ll.spec.actors) ids.add(`${ll.id}_${actor.id}`);
+      ll.spec.ticks.forEach((_, i) => ids.add(`${ll.id}_tick_${i}`));
+      for (const key of ll.anchors.keys()) ids.add(key);
+    }
+
+    for (const br of windowBrackets.values()) {
+      ids.add(br.id);
+      addGroup(br.spec.group);
     }
 
     for (const z of zones.values()) {
@@ -3665,9 +4392,9 @@ export function createEditorialStage(
       ent.opacity = stepSpring(ent.opacity, targetOp, safeDt, 200);
       ent.scale = stepSpring(ent.scale, targetScale, safeDt, 210);
 
-      const itemW = ent.spec.itemW ?? 72;
-      const itemH = ent.spec.itemH ?? 46;
-      const gap = ent.spec.gap ?? 10;
+      const itemW = ent.spec.itemW ?? STRIP_DEFAULTS.itemW;
+      const itemH = ent.spec.itemH ?? STRIP_DEFAULTS.itemH;
+      const gap = ent.spec.gap ?? STRIP_DEFAULTS.gap;
       const count = ent.spec.items.length;
       const totalW = Math.max(itemW, count * itemW + Math.max(0, count - 1) * gap);
       const padX = 8;
@@ -3730,7 +4457,9 @@ export function createEditorialStage(
         }
 
         const isActive = Boolean(item.active);
-        const isOccupied = item.occupied !== undefined ? Boolean(item.occupied) : isActive;
+        const coding = item.state ? stripSlotCoding(item.state, item.accent) : null;
+        const isOccupied =
+          item.occupied !== undefined ? Boolean(item.occupied) : coding ? coding.state !== "usable" : isActive;
         dom.press = stepSpring(dom.press, isActive ? 2.5 : 0, safeDt, 320);
 
         const localX = i * (itemW + gap);
@@ -3745,10 +4474,15 @@ export function createEditorialStage(
         });
 
         dom.g.setAttribute("transform", `translate(${localX.toFixed(1)}, 0)`);
-        dom.g.setAttribute("opacity", item.dimmed ? "0.42" : "1");
+        dom.g.setAttribute("opacity", item.dimmed || coding?.dim ? "0.42" : "1");
 
-        const itemAccent = resolveAccent(item.id, ent.spec.group, item.accent);
+        const itemAccent = resolveAccent(
+          item.id,
+          ent.spec.group,
+          coding ? coding.accent : item.accent,
+        );
         const accentColor = itemAccent ? pal.accents[itemAccent] : pal.accents.cobalt;
+        const stateBorder = Boolean(coding && (coding.accent || itemAccent) && coding.dot !== "none");
 
         // Milled well
         setAttrs(dom.wellRect, {
@@ -3757,8 +4491,8 @@ export function createEditorialStage(
           width: itemW,
           height: itemH,
           fill: tp.wellFill,
-          stroke: !isOccupied && isActive ? accentColor : tp.wellStroke,
-          "stroke-width": !isOccupied && isActive ? 1.4 : 1,
+          stroke: !isOccupied && (isActive || stateBorder) ? accentColor : tp.wellStroke,
+          "stroke-width": !isOccupied && (isActive || stateBorder) ? (coding?.borderWidth ?? 1.4) : 1,
         });
         setAttrs(dom.wellInset, {
           x1: 5,
@@ -3779,8 +4513,8 @@ export function createEditorialStage(
             width: itemW - 2,
             height: itemH - 2,
             fill: tp.tileFill,
-            stroke: isActive ? accentColor : tp.tileStroke,
-            "stroke-width": isActive ? 1.65 : 1,
+            stroke: coding ? (stateBorder ? accentColor : tp.tileStroke) : isActive ? accentColor : tp.tileStroke,
+            "stroke-width": coding ? coding.borderWidth : isActive ? 1.65 : 1,
           });
           dom.capRect.style.display = "";
           setAttrs(dom.capHighlight, {
@@ -3813,22 +4547,51 @@ export function createEditorialStage(
           });
         }
 
-        // Single glowing anchor dot beneath the active keycap rim
-        if (isActive) {
+        // Status lamp under the key: active halo, or the slot state's quieter dot.
+        const dotKind = coding ? coding.dot : isActive ? "halo" : "none";
+        if (dotKind !== "none") {
           const dotY = itemH + 8 + dom.press.value * 0.5;
-          setAttrs(dom.dotHalo, {
-            cx: itemW * 0.5,
-            cy: dotY,
-            fill: accentColor,
-            opacity: theme === "dark" ? 0.34 : 0.22,
-          });
-          setAttrs(dom.dotCore, {
-            cx: itemW * 0.5,
-            cy: dotY,
-            fill: accentColor,
-          });
-          dom.dotHalo.style.display = "";
-          dom.dotCore.style.display = "";
+          const cx = itemW * 0.5;
+          if (dotKind === "halo") {
+            setAttrs(dom.dotHalo, {
+              cx,
+              cy: dotY,
+              fill: accentColor,
+              opacity: theme === "dark" ? 0.34 : 0.22,
+            });
+            setAttrs(dom.dotCore, {
+              cx,
+              cy: dotY,
+              r: 3.5,
+              fill: accentColor,
+              stroke: "none",
+              "stroke-width": 0,
+            });
+            dom.dotHalo.style.display = "";
+            dom.dotCore.style.display = "";
+          } else if (dotKind === "filled") {
+            dom.dotHalo.style.display = "none";
+            setAttrs(dom.dotCore, {
+              cx,
+              cy: dotY,
+              r: 3.2,
+              fill: accentColor,
+              stroke: "none",
+              "stroke-width": 0,
+            });
+            dom.dotCore.style.display = "";
+          } else {
+            dom.dotHalo.style.display = "none";
+            setAttrs(dom.dotCore, {
+              cx,
+              cy: dotY,
+              r: 3.6,
+              fill: "none",
+              stroke: accentColor,
+              "stroke-width": 1.4,
+            });
+            dom.dotCore.style.display = "";
+          }
         } else {
           dom.dotHalo.style.display = "none";
           dom.dotCore.style.display = "none";
@@ -3890,9 +4653,9 @@ export function createEditorialStage(
       ent.scale = stepSpring(ent.scale, targetScale, safeDt, 210);
 
       const slots = Math.max(1, Math.round(ent.spec.slots));
-      const slotW = ent.spec.slotW ?? 118;
-      const slotH = ent.spec.slotH ?? 84;
-      const gap = ent.spec.gap ?? 24;
+      const slotW = ent.spec.slotW ?? TRACK_DEFAULTS.slotW;
+      const slotH = ent.spec.slotH ?? TRACK_DEFAULTS.slotH;
+      const gap = ent.spec.gap ?? TRACK_DEFAULTS.gap;
       const railW = slots * slotW + Math.max(0, slots - 1) * gap;
       const padX = 14;
       const padY = 12;
@@ -4562,14 +5325,25 @@ export function createEditorialStage(
           });
           ent.pulseHalo.style.display = "";
           ent.pulseCore.style.display = "";
+          const riding = formatPulseLabel(ent.spec.pulseLabel);
+          if (riding) {
+            const at = placePulseLabel(pt, pt.angle);
+            ent.pulseLabel.textContent = riding;
+            setAttrs(ent.pulseLabel, { x: at.x, y: at.y, fill: accentColor });
+            ent.pulseLabel.style.display = "";
+          } else {
+            ent.pulseLabel.style.display = "none";
+          }
         } else {
           ent.pulseHalo.style.display = "none";
           ent.pulseCore.style.display = "none";
+          ent.pulseLabel.style.display = "none";
         }
       } else {
         ent.glowPath.style.display = "none";
         ent.pulseHalo.style.display = "none";
         ent.pulseCore.style.display = "none";
+        ent.pulseLabel.style.display = "none";
 
         setAttrs(ent.strokePath, {
           d: bez.d,
@@ -4640,6 +5414,7 @@ export function createEditorialStage(
         ent.arrowPath.style.display = "none";
       }
 
+      let leadBead: { x: number; y: number; angle: number } | null = null;
       for (let i = 0; i < ent.beads.length; i++) {
         const bead = ent.beads[i]!;
         if (isActive && rate > 0) {
@@ -4647,12 +5422,23 @@ export function createEditorialStage(
           const pt = sampleCubicBezier(geom.start, geom.p1, geom.p2, geom.end, u);
           setAttrs(bead, { cx: pt.x, cy: pt.y, fill: pal.accents[acc], opacity: 0.92 });
           bead.style.display = "";
+          if (i === 0) leadBead = pt;
         } else {
           bead.style.display = "none";
         }
       }
 
       const labelStr = formatFlowPipeLabel(ent.spec.label);
+      const riding = isActive && leadBead ? formatPulseLabel(ent.spec.pulseLabel) : "";
+      if (riding && leadBead) {
+        const at = placePulseLabel(leadBead, leadBead.angle, labelStr ? geom.labelPos : undefined);
+        ent.pulseLabel.textContent = riding;
+        setAttrs(ent.pulseLabel, { x: at.x, y: at.y, fill: pal.accents[acc] });
+        ent.pulseLabel.style.display = "";
+      } else {
+        ent.pulseLabel.style.display = "none";
+      }
+
       if (labelStr) {
         ent.labelText.textContent = labelStr;
         setAttrs(ent.labelText, {
@@ -4660,6 +5446,290 @@ export function createEditorialStage(
           y: geom.labelPos.y,
           fill: isActive ? pal.accents[acc] : tp.eyebrowInk,
         });
+        ent.labelText.style.display = "";
+      } else {
+        ent.labelText.style.display = "none";
+      }
+    }
+
+    // 6g. Sequence lifelines: vertical rules, time-ordered diagonal arrows, packet beads.
+    for (const ent of lifelineFigs.values()) {
+      const revealed = ent.spec.visible !== false && isRevealed(ent.id, ent.spec.group);
+      const focused = isFocused(ent.id, ent.spec.group);
+      const targetOp = revealed ? (focused ? 1 : 0.34) : 0;
+      const targetScale = revealed ? 1 : 0.96;
+
+      ent.x = stepSpring(ent.x, ent.spec.x, safeDt, 210);
+      ent.y = stepSpring(ent.y, ent.spec.y, safeDt, 210);
+      ent.opacity = stepSpring(ent.opacity, targetOp, safeDt, 200);
+      ent.scale = stepSpring(ent.scale, targetScale, safeDt, 210);
+      ent.phase = (ent.phase + safeDt * 0.42) % 1;
+
+      const layout = computeLifelineLayout({
+        actorCount: ent.spec.actors.length,
+        height: ent.spec.height,
+        tickCount: ent.spec.ticks.length,
+        pitch: ent.spec.pitch,
+        headW: ent.spec.headW,
+        headH: ent.spec.headH,
+      });
+      const op = Math.max(0, Math.min(1, ent.opacity.value));
+      ent.anchors.clear();
+      if (op < 0.01) {
+        ent.el.style.display = "none";
+        continue;
+      }
+
+      const midX = layout.width * 0.5;
+      const midY = layout.height * 0.5;
+      const sc = ent.scale.value;
+      const place = (local: Point2D): Point2D => ({
+        x: ent.x.value + midX + sc * (local.x - midX),
+        y: ent.y.value + midY + sc * (local.y - midY),
+      });
+      ent.anchors.set(ent.id, place({ x: midX, y: midY }));
+
+      const seenActors = new Set<string>();
+      for (let i = 0; i < ent.spec.actors.length; i++) {
+        const actor = ent.spec.actors[i]!;
+        seenActors.add(actor.id);
+        let dom = ent.actorDoms.get(actor.id);
+        if (!dom) {
+          const g = svgEl("g", { class: "ec-lifeline-actor", "data-actor": actor.id });
+          const head = svgEl("rect", { rx: "8", ry: "8", filter: "url(#ec-tactile-shadow)" });
+          const highlight = svgEl("line", { "stroke-linecap": "round" });
+          const name = svgEl("text", {
+            "font-family": "var(--sans, ui-sans-serif, system-ui, sans-serif)",
+            "font-size": "14",
+            "font-weight": "650",
+            "text-anchor": "middle",
+            "dominant-baseline": "central",
+          });
+          const line = svgEl("line", { "stroke-linecap": "round" });
+          g.appendChild(line);
+          g.appendChild(head);
+          g.appendChild(highlight);
+          g.appendChild(name);
+          ent.actorsLayer.appendChild(g);
+          dom = { g, head, highlight, name, line };
+          ent.actorDoms.set(actor.id, dom);
+        }
+        const cx = layout.actorX[i]!;
+        const headX = cx - layout.headW * 0.5;
+        dom.name.textContent = actor.name;
+        setAttrs(dom.head, {
+          x: headX,
+          y: 0,
+          width: layout.headW,
+          height: layout.headH,
+          fill: tp.tileFill,
+          stroke: tp.tileStroke,
+          "stroke-width": 1,
+        });
+        setAttrs(dom.highlight, {
+          x1: headX + 10,
+          y1: 2.2,
+          x2: headX + layout.headW - 10,
+          y2: 2.2,
+          stroke: tp.tileTopHighlight,
+          "stroke-width": 1,
+        });
+        setAttrs(dom.name, {
+          x: cx,
+          y: layout.headH * 0.52,
+          fill: tp.tileInk,
+        });
+        setAttrs(dom.line, {
+          x1: cx,
+          y1: layout.lineTop,
+          x2: cx,
+          y2: layout.lineBottom,
+          stroke: tp.tickInk,
+          "stroke-width": 1.15,
+        });
+        ent.anchors.set(`${ent.id}_${actor.id}`, place({ x: cx, y: layout.headH * 0.5 }));
+      }
+      for (const [actorId, dom] of ent.actorDoms) {
+        if (!seenActors.has(actorId)) {
+          dom.g.remove();
+          ent.actorDoms.delete(actorId);
+        }
+      }
+
+      while (ent.messageDoms.length < ent.spec.ticks.length) {
+        const shaft = svgEl("path", { fill: "none", "stroke-linecap": "round" });
+        const head = svgEl("path", {
+          fill: "none",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        });
+        const beadHalo = svgEl("circle", { r: "7", filter: "url(#ec-dot-glow)" });
+        const bead = svgEl("circle", { r: "3.4" });
+        const label = svgEl("text", {
+          "font-family": "var(--mono, ui-monospace, monospace)",
+          "font-size": "10.5",
+          "font-weight": "600",
+          "text-anchor": "middle",
+          "dominant-baseline": "central",
+        });
+        ent.messagesLayer.appendChild(shaft);
+        ent.messagesLayer.appendChild(head);
+        ent.messagesLayer.appendChild(beadHalo);
+        ent.messagesLayer.appendChild(bead);
+        ent.messagesLayer.appendChild(label);
+        ent.messageDoms.push({
+          shaft,
+          head,
+          beadHalo,
+          bead,
+          label,
+          progress: { value: 0, velocity: 0 },
+        });
+      }
+      while (ent.messageDoms.length > ent.spec.ticks.length) {
+        const dom = ent.messageDoms.pop();
+        dom?.shaft.remove();
+        dom?.head.remove();
+        dom?.beadHalo.remove();
+        dom?.bead.remove();
+        dom?.label.remove();
+      }
+
+      const actorIndex = new Map(ent.spec.actors.map((a, i) => [a.id, i]));
+      for (let i = 0; i < ent.spec.ticks.length; i++) {
+        const tick = ent.spec.ticks[i]!;
+        const dom = ent.messageDoms[i]!;
+        const fromI = actorIndex.get(tick.from) ?? 0;
+        const toI = actorIndex.get(tick.to) ?? 0;
+        let u: number;
+        if (tick.progress != null && Number.isFinite(tick.progress)) {
+          const target = Math.max(0, Math.min(1, tick.progress));
+          dom.progress = stepSpring(dom.progress, target, safeDt, 180);
+          u = dom.progress.value;
+        } else {
+          u = (ent.phase + i / ent.spec.ticks.length) % 1;
+        }
+        const arrow = computeLifelineArrow(
+          layout.actorX[fromI]!,
+          layout.actorX[toI]!,
+          layout.leaveY[i]!,
+          layout.arriveY[i]!,
+          u,
+        );
+        const beadKey = resolveAccent(`${ent.id}_tick_${i}`, ent.spec.group, tick.accent ?? "cobalt") ?? "cobalt";
+        const beadColor = pal.accents[beadKey];
+        const shaftColor = tick.accent ? beadColor : tp.tickInk;
+        setAttrs(dom.shaft, { d: arrow.shaft, stroke: shaftColor, "stroke-width": 1.35 });
+        setAttrs(dom.head, { d: arrow.arrowPath, stroke: shaftColor, "stroke-width": 1.6 });
+        setAttrs(dom.beadHalo, {
+          cx: arrow.bead.x,
+          cy: arrow.bead.y,
+          fill: beadColor,
+          opacity: theme === "dark" ? 0.4 : 0.26,
+        });
+        setAttrs(dom.bead, {
+          cx: arrow.bead.x,
+          cy: arrow.bead.y,
+          fill: beadColor,
+          stroke: "#ffffff",
+          "stroke-width": 1.3,
+        });
+        const message = formatFlowPipeLabel(tick.label);
+        if (message) {
+          dom.label.textContent = message;
+          setAttrs(dom.label, { x: arrow.labelPos.x, y: arrow.labelPos.y, fill: beadColor });
+          dom.label.style.display = "";
+        } else {
+          dom.label.style.display = "none";
+        }
+        ent.anchors.set(`${ent.id}_tick_${i}`, place(arrow.labelPos));
+      }
+
+      ent.el.style.display = "";
+      ent.el.setAttribute("opacity", op.toFixed(3));
+      ent.el.setAttribute(
+        "transform",
+        `translate(${(ent.x.value + midX).toFixed(2)}, ${(ent.y.value + midY).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${(-midX).toFixed(2)}, ${(-midY).toFixed(2)})`,
+      );
+    }
+
+    // 6h. Sliding-window bracket. Edges spring; the bar stays under the slots.
+    for (const ent of windowBrackets.values()) {
+      const stripHost = strips.get(ent.spec.trackOrStripId);
+      const trackHost = stripHost ? undefined : tracks.get(ent.spec.trackOrStripId);
+      const host = stripHost ?? trackHost;
+      if (!host || (stripHost && stripHost.spec.items.length < 1)) {
+        ent.el.style.display = "none";
+        continue;
+      }
+      const run = stripHost
+        ? stripSlotRun({
+            count: stripHost.spec.items.length,
+            itemW: stripHost.spec.itemW,
+            itemH: stripHost.spec.itemH,
+            gap: stripHost.spec.gap,
+          })
+        : trackSlotRun({
+            slots: trackHost!.spec.slots,
+            slotW: trackHost!.spec.slotW,
+            slotH: trackHost!.spec.slotH,
+            gap: trackHost!.spec.gap,
+          });
+      const geom = computeWindowBracket({
+        count: run.count,
+        slotW: run.slotW,
+        slotH: run.slotH,
+        gap: run.gap,
+        startIdx: ent.spec.startIdx,
+        endIdx: ent.spec.endIdx,
+      });
+      if (!ent.placed || ent.hostId !== ent.spec.trackOrStripId) {
+        ent.left = { value: geom.x0, velocity: 0 };
+        ent.right = { value: geom.x1, velocity: 0 };
+        ent.placed = true;
+        ent.hostId = ent.spec.trackOrStripId;
+      } else {
+        const stepped = stepWindowBracket(ent, { x0: geom.x0, x1: geom.x1 }, safeDt);
+        ent.left = stepped.left;
+        ent.right = stepped.right;
+      }
+
+      const hostShown = host.spec.visible !== false && isRevealed(host.id, host.spec.group);
+      const revealed = ent.spec.visible !== false && isRevealed(ent.id, ent.spec.group) && hostShown;
+      const focused = isFocused(ent.id, ent.spec.group);
+      const targetOp = revealed ? (focused ? 1 : 0.34) : 0;
+      ent.opacity = stepSpring(ent.opacity, targetOp, safeDt, 200);
+      const op = Math.max(0, Math.min(1, ent.opacity.value));
+      if (op < 0.01) {
+        ent.el.style.display = "none";
+        continue;
+      }
+
+      const midX = run.width * 0.5;
+      const midY = run.slotH * 0.5;
+      const sc = host.scale.value;
+      const liveX = (ent.left.value + ent.right.value) * 0.5;
+      ent.anchor = {
+        x: host.x.value + midX + sc * (liveX - midX),
+        y: host.y.value + midY + sc * (geom.barY - midY),
+      };
+      ent.el.style.display = "";
+      ent.el.setAttribute("opacity", op.toFixed(3));
+      ent.el.setAttribute(
+        "transform",
+        `translate(${(host.x.value + midX).toFixed(2)}, ${(host.y.value + midY).toFixed(2)}) scale(${sc.toFixed(4)}) translate(${(-midX).toFixed(2)}, ${(-midY).toFixed(2)})`,
+      );
+      const acc = resolveAccent(ent.id, ent.spec.group, ent.spec.accent);
+      const color = acc ? pal.accents[acc] : tp.tickInk;
+      setAttrs(ent.bracketPath, {
+        d: windowBracketPath(ent.left.value, ent.right.value, geom.barY, geom.serif),
+        stroke: color,
+        "stroke-width": 1.45,
+      });
+      const caption = formatBracketLabel(ent.spec.label);
+      if (caption) {
+        ent.labelText.textContent = caption;
+        setAttrs(ent.labelText, { x: liveX, y: geom.labelY, fill: color });
         ent.labelText.style.display = "";
       } else {
         ent.labelText.style.display = "none";
@@ -4689,6 +5759,8 @@ export function createEditorialStage(
     arcLink,
     stageNode,
     flowPipe,
+    lifelines,
+    windowBracket,
     upsertZone,
     upsertNode,
     upsertArrayRow,
